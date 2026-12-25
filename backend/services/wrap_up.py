@@ -102,6 +102,10 @@ class SnapshotRow:
     platform: str
     week_start: date
     playtime_minutes: Optional[int]
+    #: Steam's minutes in the 14 days before the check; null for other platforms.
+    playtime_2weeks: Optional[int] = None
+    #: The platform's last-played time as it stood at the check, kept as dated evidence.
+    last_played: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +140,8 @@ class _Played:
     minutes: int
     events: list[EventRow]
     sources: list[SourceRow]
+    #: Weekly snapshots of this game on the chosen platforms; their last-played times are evidence.
+    snapshots: list[SnapshotRow] = field(default_factory=list)
 
     @property
     def achievements(self) -> tuple[int, int]:
@@ -155,12 +161,18 @@ def _in_year(moment: Optional[datetime], year: int) -> bool:
 
 
 def _select_played(
-    games: list[GameRow], events: list[EventRow], year: int, selected: set[str]
+    games: list[GameRow], events: list[EventRow], year: int, selected: set[str],
+    snapshots: Optional[list[SnapshotRow]] = None,
 ) -> list[_Played]:
     by_game: dict[int, list[EventRow]] = defaultdict(list)
     for event in events:
         if platform_group(event.platform) in selected:
             by_game[event.game_id].append(event)
+
+    snaps_by_game: dict[int, list[SnapshotRow]] = defaultdict(list)
+    for snapshot in snapshots or []:
+        if platform_group(snapshot.platform) in selected and _in_year(snapshot.last_played, year):
+            snaps_by_game[snapshot.game_id].append(snapshot)
 
     played: list[_Played] = []
     for row in games:
@@ -168,7 +180,9 @@ def _select_played(
         if not sources:
             continue
         game_events = by_game.get(row.game_id, [])
+        game_snaps = snaps_by_game.get(row.game_id, [])
         dated = (
+            bool(game_snaps) or
             any(_in_year(s.last_played, year) for s in sources)
             or any(_in_year(e.when, year) for e in game_events)
             or _in_year(row.completed_at, year)
@@ -177,7 +191,7 @@ def _select_played(
             continue
         groups = sorted({platform_group(s.platform) for s in sources}, key=GROUPS.index)
         minutes = sum(s.playtime_minutes or 0 for s in sources)
-        played.append(_Played(row, groups, minutes, game_events, sources))
+        played.append(_Played(row, groups, minutes, game_events, sources, game_snaps))
     return played
 
 
@@ -225,6 +239,21 @@ def _too_little(card_id: str, need: int, have: int, what: str) -> dict:
 
 # ── cards ────────────────────────────────────────────────────────────────────
 
+def _first_check_gain(row: SnapshotRow, year: int) -> Optional[int]:
+    """Minutes a game's first check can count: Steam's two-week figure, when it fits inside the lifetime total.
+
+    Only Steam reports it. A figure larger than the lifetime minutes is a
+    platform glitch and counts nothing (specs/year-wrap-up-truthful-data.md).
+    """
+    two_weeks, lifetime = row.playtime_2weeks, row.playtime_minutes
+    # The 14 days end at the check, which is on or after the week's Monday, so a
+    # window that starts inside the year needs the Monday itself 14 days into it.
+    if (row.week_start - timedelta(days=14)).year != year or row.week_start.year != year \
+            or not two_weeks or lifetime is None or two_weeks > lifetime:
+        return None
+    return two_weeks
+
+
 def _year_growth(
     snapshots: list[SnapshotRow], year: int, selected: set[str]
 ) -> tuple[list[float], list[bool], dict[int, float]]:
@@ -246,7 +275,15 @@ def _year_growth(
         for row in sorted(rows, key=lambda r: r.week_start):
             if row.playtime_minutes is None:
                 continue
-            if baseline is not None and row.playtime_minutes >= baseline:
+            if baseline is None and _first_check_gain(row, year) is not None:
+                # Steam reports the last 14 days, so a game's first check can still count what it saw.
+                gained = _first_check_gain(row, year) / 60
+                month = row.week_start.month - 1
+                growth[month] += gained
+                measured[month] = True
+                per_game[game_id] += gained
+                baseline = row.playtime_minutes
+            elif baseline is not None and row.playtime_minutes >= baseline:
                 if row.week_start.year == year:
                     gained = (row.playtime_minutes - baseline) / 60
                     month = row.week_start.month - 1
@@ -365,7 +402,7 @@ def _total_hours(
     return _card(
         "total_hours", "partial",
         f"Counted from weekly snapshots since {tracked_since}, by the week each was recorded (weeks start on Monday, UTC). "
-        "A game counts from its second snapshot, play before tracking is not known, and the last days of the year may be missing until the next year's first snapshot. "
+        "A game counts from its second snapshot, or from its first when Steam reports its last two weeks; other play before tracking is not known, and the last days of the year may be missing until the next year's first snapshot. "
         "This is at least what you played.",
         {"hours": round(sum(growth), 1), "at_least": True,
          **_months(growth, measured, unplaced, log_since),
@@ -545,9 +582,17 @@ def _play_days(played: list[_Played], year: int) -> Counter:
         for event in p.events:
             if _in_year(event.when, year):
                 days[event.when.date().isoformat()] += 1
-        for source in p.sources:
-            if _in_year(source.last_played, year):
-                days[source.last_played.date().isoformat()] += 1
+        # A last-played time is one piece of evidence however often it was seen:
+        # the live source and each weekly snapshot often hold the same time, and a
+        # later play moves the live one past the year, so the snapshots keep it.
+        seen: set[tuple[str, str]] = set()
+        stamps = [(s.platform, s.last_played) for s in p.sources] + [(s.platform, s.last_played) for s in p.snapshots]
+        for platform, moment in stamps:
+            if _in_year(moment, year):
+                key = (platform, moment.date().isoformat())
+                if key not in seen:
+                    seen.add(key)
+                    days[key[1]] += 1
     return days
 
 
@@ -764,7 +809,7 @@ def build_wrap_up(
         first_weeks = {}
         for snapshot in snapshots or []:
             first_weeks[snapshot.platform] = min(snapshot.week_start, first_weeks.get(snapshot.platform, snapshot.week_start))
-    played = _select_played(games, events, year, set(chosen))
+    played = _select_played(games, events, year, set(chosen), snapshots)
     snapshots = snapshots or []
     _, covers_year = _tracking(first_weeks, year, set(chosen), _groups_with_minutes(played))
     year_hours = _year_growth(snapshots, year, set(chosen))[2] if covers_year else None
@@ -858,10 +903,11 @@ def load_rows(db: Session, user: User, year: int) -> tuple[list[GameRow], list[E
     ]
     # Only the weeks that can matter: one baseline month before the year, then the year.
     snapshots = [
-        SnapshotRow(r.game_id, r.platform, r.week_start, r.playtime_minutes)
+        SnapshotRow(r.game_id, r.platform, r.week_start, r.playtime_minutes, r.playtime_2weeks, r.last_played)
         for r in db.query(
             PlaytimeSnapshot.game_id, PlaytimeSnapshot.platform,
             PlaytimeSnapshot.week_start, PlaytimeSnapshot.playtime_minutes,
+            PlaytimeSnapshot.playtime_2weeks, PlaytimeSnapshot.last_played,
         ).filter(
             PlaytimeSnapshot.user_id == user.id,
             PlaytimeSnapshot.game_id.in_(visible_games),

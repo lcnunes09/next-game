@@ -25,13 +25,13 @@ An audit of the twelve cards and the player types against the stored data found 
 - [ ] Calendar and rhythm are named for what they measure ("days with a sign of play"), shown only with enough evidence days, and never claim time of day.
 - [ ] Player types: Night Owl is removed; locked types are not listed on the card; Trend Chaser and Explorer use game counts; Regular and Weekend Warrior use evidence weeks and evidence days with floors; the fallback is renamed so it does not claim a measurement; hand-set statuses are labelled as such.
 - [ ] Bars render with a visible height whenever the value is above zero (test checks rendered height).
-- [ ] The Steam "recently played" fallback no longer writes the sync day as a last-played day.
+- [x] The Steam "recently played" fallback no longer writes the sync day as a last-played day.
 - [ ] A "tie" in best weekday says no day stands out.
 - [ ] Any new command of the command line tool is in `next-game help` with an example.
 
 ### Nice-to-have
 - [ ] Achievements per month and a most active month chart.
-- [ ] Snapshot `last_played` counted as evidence so a past year stays correct.
+- [x] Snapshot `last_played` counted as evidence so a past year stays correct.
 
 
 ### Also approved (owner, 2026-12-25)
