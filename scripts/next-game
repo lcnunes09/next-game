@@ -452,7 +452,9 @@ usage() {
     "five of your most finished games (using the newer achievements version that has" \
     "achievement groups), pausing between asks. It prints only field names and counts:" \
     "which fields a record has, how often any tier, rarity or Mythic field holds each" \
-    "value, and how many unlocked achievements carry a Mythic. No game or achievement" \
+    "value, and how many unlocked achievements carry a Mythic. It also counts how the" \
+    "per-title isMythic flag lines up with fully unlocked games, and whether each" \
+    "game's reply agrees with the title history. No game or achievement" \
     "names, ids, gamertag or sign-in details. It keeps nothing except the refreshed" \
     "Xbox sign-in that Microsoft hands back, as every sync does." \
     "Needs the app running and Xbox linked."
