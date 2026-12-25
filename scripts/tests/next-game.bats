@@ -1903,6 +1903,7 @@ fi
 # op-whoami-ok: whoami still answers (it can, from the saved account alone)
 # while the commands that really need a session fail, as seen on a real machine.
 [[ "$1" == whoami && -f "$NG_TEST_DIR/op-whoami-ok" ]] && exit 0
+[[ "$1" == run && -f "$NG_TEST_DIR/op-auth-error" ]] && { echo "[ERROR] authentication required" >&2; exit 1; }
 [[ "$1" == run && -f "$NG_TEST_DIR/op-bad-reference" ]] && { echo "[ERROR] could not resolve item: no such vault" >&2; exit 1; }
 if [[ -f "$NG_TEST_DIR/op-fails" && "${OP_SESSION_fake:-}" != tokenvalue123 ]]; then
   echo "[ERROR] You are not currently signed in." >&2; exit 1
@@ -2121,7 +2122,7 @@ assert_signin_help() {
   [ -z "$(backups)" ]
 }
 
-@test "update says so when op cannot read a reference, instead of asking to sign in" {
+@test "update shows what op said when it is not a sign-in message, with the steps" {
   use_fake_op; write_template; secrets_on
   make_repo main
   : > "$NG_TEST_DIR/op-bad-reference"
@@ -2129,8 +2130,28 @@ assert_signin_help() {
   run "$SCRIPTS/next-game" update
   [ "$status" -ne 0 ]
   [[ "$output" == *"could not resolve item"* ]]
-  [[ "$output" != *"not signed in to 1Password"* ]]
+  [[ "$output" == *'eval $(op signin)'* ]]
   [[ "$output" != *"Backup saved"* ]]
+}
+
+@test "update treats an authentication message as a sign-in problem and hides the raw line" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-auth-error"
+  run "$SCRIPTS/next-game" update
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" != *"authentication required"* ]]
+}
+
+@test "update reads the 1Password references once for the whole command" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  run "$SCRIPTS/next-game" update
+  [ "$status" -eq 0 ]
+  # The check, then the single compose call that really needs the values.
+  [ "$(op_calls | grep -c '^run ')" -le 2 ]
+  [ "$(op_calls | grep -c -- '-- true')" -eq 1 ]
 }
 
 @test "update signs in by itself when whoami says yes but op run has no session" {
