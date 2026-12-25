@@ -51,6 +51,39 @@ describe("buildExportPlan", () => {
     for (const line of lines) expect(line.x + line.width).toBeLessThanOrEqual(1080 - 80)
   })
 
+  it.each(["story", "poster"] as const)("keeps the player type clear of every other line on the %s", (kind) => {
+    const long = "Games with a dated unlock, a last-played date or a Switch play day in the year; a game on several platforms counts once."
+    const read = withCard(wrapUpFixture(), { id: "games_played", how_counted: long })
+    const plan = buildExportPlan(read, kind, "Sam")
+    expect(plan.playerType).toBeTruthy()
+    const { ctx, draws } = fakeContext()
+    drawExport(ctx, plan)
+    // Each line occupies from about 0.8 of its size above the baseline to 0.25 below it.
+    const box = (d: { y: number; size: number }) => [d.y - d.size * 0.8, d.y + d.size * 0.25]
+    const type = draws.find((d) => d.text === plan.playerType)!
+    const [top, bottom] = box(type)
+    for (const other of draws) {
+      if (other === type || other.text === "") continue
+      const [otherTop, otherBottom] = box(other)
+      const overlaps = otherTop < bottom && top < otherBottom && other.x < type.x + type.width && type.x < other.x + other.width
+      expect(overlaps, `${other.text} overlaps ${type.text}`).toBe(false)
+    }
+  })
+
+  it("keeps the how-counted lines below every other line", () => {
+    const long = "Games with a dated unlock, a last-played date or a Switch play day in the year; a game on several platforms counts once."
+    for (const kind of ["story", "poster"] as const) {
+      const read = withCard(wrapUpFixture(), { id: "games_played", how_counted: long })
+      const { ctx, draws } = fakeContext()
+      drawExport(ctx, buildExportPlan(read, kind, null))
+      const counted = draws.filter((d) => long.includes(d.text) && d.text.length > 10)
+      const firstTop = Math.min(...counted.map((d) => d.y - d.size * 0.8))
+      for (const d of draws.filter((x) => !counted.includes(x) && !x.text.startsWith("Made with"))) {
+        expect(d.y + d.size * 0.25, `${d.text} reaches the how-counted lines`).toBeLessThanOrEqual(firstTop)
+      }
+    }
+  })
+
   it("falls back to the games count while year hours are not known", () => {
     const plan = buildExportPlan(wrapUpFixture(), "story", null)
     expect(plan.headline).toEqual({ value: "5", label: "games played" })

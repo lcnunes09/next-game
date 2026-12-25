@@ -1022,6 +1022,8 @@ cmd_data() {
 # Read-only: prints counts per wrap-up card (specs/year-wrap-up-truthful-data.md).
 cmd_wrap_up_coverage() {
   [[ $# -le 1 && ( $# -eq 0 || "$1" =~ ^[0-9]{4}$ ) ]] || die "Usage: next-game data wrap-up-coverage [year]"
+  # Years outside the app's range are a typo, not a stopped app.
+  [[ $# -eq 0 ]] || { (( 10#$1 >= 2000 && 10#$1 <= 10#$(date +%Y) )) || die "Usage: next-game data wrap-up-coverage [year] (a year from 2000 to this year)"; }
   compose exec -T backend python -m services.wrap_up_coverage_cli "$@" || die "Could not read the coverage. Is the app running? Try: next-game up"
 }
 

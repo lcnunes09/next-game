@@ -933,3 +933,9 @@ def test_floor_for_calendar_counts_days_with_a_sign_of_play():
     by_id, _ = cards([g], evidence_days(12))
     assert by_id["calendar"]["floor"] == {"need": 20, "have": 13}
     assert by_id["rhythm"]["floor"] == {"need": 30, "have": 13}
+
+
+def test_how_counted_lines_do_not_promise_a_true_play_date_and_the_calendar_names_its_span():
+    by_id, _ = cards([game(1)])
+    assert "stored last-played date" in by_id["games_played"]["how_counted"]
+    assert "6 weeks" in by_id["calendar"]["how_counted"]

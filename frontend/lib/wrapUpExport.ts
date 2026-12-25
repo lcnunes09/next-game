@@ -219,6 +219,8 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
     text(plan.headline.value, left, poster ? 380 : 420, poster ? 170 : 200, t.green, t.display, 900)
     text(plan.headline.label, left, poster ? 440 : 490, 50, t.text)
     if (plan.subline) text(plan.subline, left, poster ? 500 : 560, 38, t.secondary)
+    // On the poster the type sits under the subline: the bottom is taken by the legend and the how-counted lines.
+    if (poster && plan.playerType) text(plan.playerType, left, 552, 34, t.purpleLight, t.display, 800)
 
     let y = poster ? 590 : 680
     if (plan.topGame) {
@@ -284,8 +286,6 @@ export function drawExport(ctx: CanvasRenderingContext2D, plan: ExportPlan): voi
       }
       // Placed from the running y so a wrapped legend pushes it down instead of colliding with it.
       if (plan.playerType) text(plan.playerType, left, Math.max(H - 220, y + 30), 62, t.purpleLight, t.display, 800)
-    } else if (plan.playerType) {
-      text(plan.playerType, left, H - 90, 40, t.purpleLight, t.display, 800)
     }
   }
 

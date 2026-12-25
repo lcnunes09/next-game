@@ -2817,6 +2817,16 @@ FAKE
   [[ "$output" == *"Usage: next-game data wrap-up-coverage [year]"* ]]
 }
 
+@test "wrap-up-coverage refuses a year outside the app's range without calling the backend" {
+  run "$SCRIPTS/next-game" data wrap-up-coverage 2099
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"a year from 2000 to this year"* ]]
+  [[ "$output" != *"Is the app running"* ]]
+  run "$SCRIPTS/next-game" data wrap-up-coverage 1999
+  [ "$status" -ne 0 ]
+  ! grep -q "wrap_up_coverage_cli" "$NG_TEST_CALLS"
+}
+
 @test "wrap-up-coverage changes nothing: no backup, no restart" {
   run "$SCRIPTS/next-game" data wrap-up-coverage
   ! grep -q "pg_dump\|restart\|down" "$NG_TEST_CALLS"

@@ -690,11 +690,11 @@ def _player_type(
 #: One plain line per card, shown under it and on exported images. The two hour
 #: cards have a second wording for when hours are the year's own.
 _HOW_COUNTED = {
-    "games_played": "Games with a dated unlock, a last-played date or a Switch play day in the year; a game on several platforms counts once.",
+    "games_played": "Games with a dated sign of play in the year (an unlock date, a stored last-played date or a Switch play day); a game on several platforms counts once.",
     "comebacks": "Games whose latest dated unlock or Switch play day before this year was at least two years earlier, and that show a sign of play this year.",
     "taste": "Genres and tags of the games played this year, each sized by how many of those games carry it.",
     "completion": "Platinum trophies and games at 100%, dated by the last unlock or the stored completion date; achievement totals are all-time.",
-    "calendar": "Days with a dated unlock, a last-played date or a Switch play day, cut at midnight UTC; no hours and no time of day.",
+    "calendar": "Days with an unlock date, a stored last-played date or a Switch play day, cut at midnight UTC; shown from 20 such days spread over at least 6 weeks; no hours and no time of day.",
     "rhythm": "The weekdays of those days with a sign of play, cut at midnight UTC; no hours and no time of day.",
     "new_vs_classic": "Release year of the games played this year, from the game database.",
     "ratings": "Your own ratings of the games played this year; never guessed.",
