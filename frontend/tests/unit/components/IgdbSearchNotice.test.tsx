@@ -12,7 +12,7 @@ describe("IgdbSearchNotice", () => {
 
   it("says the search failed, as an alert, when the lookup itself failed", () => {
     render(<IgdbSearchNotice error />)
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reach IGDB")
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't search IGDB just now")
     expect(screen.queryByText("Nothing found on IGDB either")).not.toBeInTheDocument()
   })
 })

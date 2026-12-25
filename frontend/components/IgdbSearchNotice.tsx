@@ -8,7 +8,7 @@ export function IgdbSearchNotice({ error }: { error: boolean }) {
   if (error) {
     return (
       <p role="alert" className="py-3 text-center text-xs text-danger-400">
-        Couldn&apos;t reach IGDB — the search failed, so this is not a &quot;no match&quot;. Try again in a moment.
+        Couldn&apos;t search IGDB just now. That doesn&apos;t mean the game isn&apos;t there. Try again in a moment.
       </p>
     )
   }

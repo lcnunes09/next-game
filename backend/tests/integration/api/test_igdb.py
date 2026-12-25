@@ -151,6 +151,39 @@ class TestIGDBQueryFailures:
             with pytest.raises(IgdbUnavailable):
                 await igdb_query("games", "fields id;", strict=True)
 
+    async def test_default_mode_still_raises_network_errors(self):
+        """Unchanged behaviour: enrichment relies on the exception to record a
+        failure with back-off instead of marking the game "no match"."""
+        from api.igdb import igdb_query, IGDB_API_BASE
+
+        with respx.mock:
+            respx.post(f"{IGDB_API_BASE}/games").mock(side_effect=httpx.ConnectError("down"))
+            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
+                with pytest.raises(httpx.ConnectError):
+                    await igdb_query("games", "fields id;")
+
+    async def test_default_mode_still_raises_token_failures(self):
+        from api.igdb import igdb_query
+
+        request = httpx.Request("POST", "https://id.twitch.tv/oauth2/token")
+        err = httpx.HTTPStatusError("bad", request=request, response=httpx.Response(403, request=request))
+        with patch("api.igdb.get_igdb_token", side_effect=err):
+            with pytest.raises(httpx.HTTPStatusError):
+                await igdb_query("games", "fields id;")
+
+    async def test_unavailable_message_never_contains_the_client_secret(self):
+        from api.igdb import igdb_query, IgdbUnavailable
+
+        url = "https://id.twitch.tv/oauth2/token?client_id=abc&client_secret=TOPSECRET"
+        request = httpx.Request("POST", url)
+        err = httpx.HTTPStatusError(f"403 for url {url}", request=request, response=httpx.Response(403, request=request))
+        with patch("api.igdb.get_igdb_token", side_effect=err):
+            with pytest.raises(IgdbUnavailable) as info:
+                await igdb_query("games", "fields id;", strict=True)
+
+        assert "TOPSECRET" not in str(info.value)
+        assert info.value.__cause__ is None
+
     async def test_default_mode_still_returns_empty_so_background_jobs_keep_going(self):
         from api.igdb import igdb_query, IGDB_API_BASE
 

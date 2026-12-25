@@ -97,10 +97,16 @@ async def igdb_query(
                     content=query,
                 )
         except httpx.HTTPError as exc:
-            # Token endpoint or IGDB unreachable / refused.
-            if strict:
-                raise IgdbUnavailable(str(exc) or type(exc).__name__) from exc
-            return []
+            # Token endpoint or IGDB unreachable / refused. Non-strict callers
+            # keep the old behaviour (the error propagates, so enrichment
+            # records a failure and backs off rather than stamping "no match").
+            if not strict:
+                raise
+            # Never put str(exc) in the message: httpx includes the request
+            # URL, and the token request carries the client secret in it.
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            reason = f"HTTP {status}" if status else type(exc).__name__
+            raise IgdbUnavailable(f"IGDB request failed ({reason})") from None
 
         if resp.status_code == 200:
             return resp.json()
