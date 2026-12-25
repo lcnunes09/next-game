@@ -51,8 +51,19 @@ async def get_igdb_token() -> str:
     return _token_cache["token"]
 
 
+class IgdbUnavailable(Exception):
+    """IGDB could not answer (auth, rate limit, outage, network) — as opposed
+    to answering "no matches". Only raised by callers that opt in with
+    ``strict=True``; see ``igdb_query``."""
+
+
 async def igdb_query(
-    endpoint: str, query: str, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+    endpoint: str,
+    query: str,
+    *,
+    lane: Lane = Lane.BACKGROUND,
+    timeout: float = 30.0,
+    strict: bool = False,
 ) -> list[dict]:
     """
     The single function every real IGDB HTTP call passes through — confirmed
@@ -60,23 +71,48 @@ async def igdb_query(
     here, not at each higher-level caller, means one `acquire_async` covers
     all of them regardless of how many IGDB requests a caller's own logic
     turns out to make.
+
+    A 401 means the cached token was revoked before its stated expiry, so it
+    is dropped and the request retried once with a fresh one.
+
+    Any other failure returns `[]` by default, which keeps background jobs
+    (enrichment, sync matching) moving past one bad lookup. That makes a
+    failure indistinguishable from "no matches", so a caller that shows the
+    result to a person passes ``strict=True`` and gets ``IgdbUnavailable``
+    instead.
     """
-    token = await get_igdb_token()
-    await acquire_async(settings.redis_url, "igdb", lane=lane, timeout=timeout)
-    headers = {
-        "Client-ID": settings.igdb_client_id,
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "text/plain",
-    }
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.post(
-            f"{IGDB_API_BASE}/{endpoint}",
-            headers=headers,
-            content=query,
-        )
+    for attempt in range(2):
+        try:
+            token = await get_igdb_token()
+            await acquire_async(settings.redis_url, "igdb", lane=lane, timeout=timeout)
+            headers = {
+                "Client-ID": settings.igdb_client_id,
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "text/plain",
+            }
+            async with httpx.AsyncClient(timeout=15) as client:
+                resp = await client.post(
+                    f"{IGDB_API_BASE}/{endpoint}",
+                    headers=headers,
+                    content=query,
+                )
+        except httpx.HTTPError as exc:
+            # Token endpoint or IGDB unreachable / refused.
+            if strict:
+                raise IgdbUnavailable(str(exc) or type(exc).__name__) from exc
+            return []
+
         if resp.status_code == 200:
             return resp.json()
+        if resp.status_code == 401 and attempt == 0:
+            logger.warning("IGDB rejected the cached token; fetching a new one")
+            _token_cache["token"] = None
+            continue
+        logger.warning("IGDB %s query failed with HTTP %s", endpoint, resp.status_code)
+        if strict:
+            raise IgdbUnavailable(f"IGDB answered HTTP {resp.status_code}")
         return []
+    return []  # pragma: no cover - the loop always returns or continues once
 
 
 async def find_igdb_id_by_steam(
@@ -166,7 +202,12 @@ async def fetch_igdb_game_by_slug(
 
 
 async def search_igdb_candidates(
-    name: str, limit: int = 20, *, lane: Lane = Lane.BACKGROUND, timeout: float = 30.0
+    name: str,
+    limit: int = 20,
+    *,
+    lane: Lane = Lane.BACKGROUND,
+    timeout: float = 30.0,
+    strict: bool = False,
 ) -> list[dict]:
     """
     IGDB's own search ranking does not prioritize an exact title match — for
@@ -186,7 +227,7 @@ async def search_igdb_candidates(
         fields {_GAME_DETAIL_FIELDS};
         limit {limit};
         """,
-        lane=lane, timeout=timeout,
+        lane=lane, timeout=timeout, strict=strict,
     )
     if results:
         return results
@@ -206,7 +247,7 @@ async def search_igdb_candidates(
         sort total_rating_count desc;
         limit {limit};
         """,
-        lane=lane, timeout=timeout,
+        lane=lane, timeout=timeout, strict=strict,
     ) or []
 
 

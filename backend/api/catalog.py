@@ -15,7 +15,7 @@ import subscriptions
 from config import get_settings
 from database import get_db
 from api.deps import current_user
-from api.igdb import search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
+from api.igdb import IgdbUnavailable, search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
 from models import Game, GamePlatformRef, RecommendationFeedback, SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from schemas import UserGameRead, GameRead, UserGameSourceRead
 from services import enrichment_state
@@ -391,9 +391,15 @@ async def search_igdb_for_catalog(
     if not q.strip():
         return []
     try:
-        candidates = await search_igdb_candidates(search_term(q), limit=8, lane=Lane.INTERACTIVE, timeout=5.0)
+        candidates = await search_igdb_candidates(
+            search_term(q), limit=8, lane=Lane.INTERACTIVE, timeout=5.0, strict=True
+        )
     except RateLimitTimeout:
         raise HTTPException(status_code=503, detail="IGDB search is busy right now — try again in a moment.")
+    except IgdbUnavailable:
+        # Never fold this into an empty list: the page would say "Nothing
+        # found" for a game that exists.
+        raise HTTPException(status_code=502, detail="IGDB search is unavailable right now — try again in a moment.")
 
     results = []
     for c in candidates:
