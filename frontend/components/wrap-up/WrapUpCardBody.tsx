@@ -87,8 +87,10 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               key: MONTHS[i],
               label: MONTHS[i][0],
               value: h,
-              valueText: h === null ? undefined : formatHours(h),
-              description: `${MONTHS[i]}: ${h === null ? "not counted" : `${formatHours(h)} hours`}`,
+              // Whole hours above the bar so twelve labels fit on a phone;
+              // the exact figure stays in the description.
+              valueText: h === null ? undefined : String(Math.round(h)),
+              description: `${MONTHS[i]}: ${h === null ? "not counted" : `${formatHours(h)} ${h === 1 ? "hour" : "hours"}`}`,
             }))}
           />
           <p className="text-xs text-text-muted">Months with a dashed line are not counted.</p>
@@ -304,7 +306,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               key: WEEKDAYS[i],
               label: WEEKDAYS[i][0],
               value: n,
-              description: `${WEEKDAYS[i]}: ${n} play days`,
+              description: `${WEEKDAYS[i]}: ${n} play ${n === 1 ? "day" : "days"}`,
               highlight: i === d.best_weekday,
             }))}
           />
@@ -318,7 +320,6 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
         <div className="space-y-3">
           <p className="text-sm text-text-secondary">
             {d.new_count} released in {year}, {d.classic_count} older.
-            {d.unknown_count > 0 ? ` ${d.unknown_count} have no release year.` : ""}
           </p>
           <BarChart
             ariaLabel="Games played by release year"
@@ -329,7 +330,7 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               key: b.label,
               label: b.label,
               value: b.count,
-              description: `${b.label}: ${b.count} games`,
+              description: `${b.label}: ${b.count} ${b.count === 1 ? "game" : "games"}`,
             }))}
           />
         </div>
@@ -352,12 +353,10 @@ export function WrapUpCardBody({ card, year }: { card: WrapUpCard; year: number 
               key: String(i + 1),
               label: String(i + 1),
               value: n,
-              description: `Rated ${i + 1}: ${n} games`,
+              description: `Rated ${i + 1}: ${n} ${n === 1 ? "game" : "games"}`,
             }))}
           />
-          {d.rated_count < 5 && (
-            <p className="text-sm text-text-muted">Rate more games to see your pattern.</p>
-          )}
+
           <p className="text-sm text-text-muted">
             Top rated: {d.top.map((g) => `${g.name} (${g.rating})`).join(", ")}
           </p>

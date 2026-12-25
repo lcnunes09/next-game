@@ -77,3 +77,27 @@ describe("new_vs_classic badge", () => {
     expect(screen.getByText("Partial")).toBeInTheDocument()
   })
 })
+
+describe("chart text", () => {
+  it("prints whole hours above month bars and keeps the exact figure for screen readers", () => {
+    const card = {
+      ...totalHours,
+      data: { ...(totalHours as { data: object }).data, by_month: [12.5, 1, null, null, null, null, null, null, null, null, null, null] },
+    } as unknown as WrapUpCard
+    render(<WrapUpCardFrame card={card} position={1} year={2026} />)
+    const printed = within(screen.getByRole("list", { name: "Hours counted per month" })).getAllByTestId("bar-count")
+    expect(printed.map((el) => el.textContent)).toEqual(["13", "1"])
+    expect(screen.getByText("Jan: 12.5 hours")).toBeInTheDocument()
+    expect(screen.getByText("Feb: 1 hour")).toBeInTheDocument()
+  })
+
+  it("says the games without a release year once, in the note", () => {
+    render(<WrapUpCardFrame card={{ ...newVsClassic, note: "19 games have no release year yet." } as WrapUpCard} position={1} year={2026} />)
+    expect(screen.getAllByText(/no release year/)).toHaveLength(1)
+  })
+
+  it("does not add its own rating prompt on top of the note", () => {
+    render(<WrapUpCardFrame card={{ ...ratings, status: "partial", note: "Rate more games to see your pattern." } as WrapUpCard} position={1} year={2026} />)
+    expect(screen.getAllByText(/Rate more games/)).toHaveLength(1)
+  })
+})
