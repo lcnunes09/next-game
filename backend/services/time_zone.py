@@ -11,21 +11,42 @@ own zone database, so a made-up or malformed value never reaches the database.
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from typing import Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT = "UTC"
 #: Longest IANA name there is is well under this; it also bounds what a request can send.
 MAX_LENGTH = 64
 
 
-def is_valid(name: Optional[str]) -> bool:
-    """True only for an exact IANA zone name the system knows."""
-    if not name or len(name) > MAX_LENGTH:
+#: Letters, digits, "_", "+", "-", and up to two "/" parts ("America/Argentina/Buenos_Aires").
+#: This keeps path tricks such as "../x" away from the file lookup below.
+_NAME_SHAPE = re.compile(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+){0,2}")
+
+
+@lru_cache(maxsize=512)
+def _loads(name: str) -> bool:
+    """True when the shape is safe and the system's zone database has this exact name.
+
+    Loading the zone, rather than comparing with the list of canonical names, also
+    accepts the older names browsers still send (for example "Asia/Calcutta").
+    The answer cannot change while the process runs, so it is cached.
+    """
+    if not _NAME_SHAPE.fullmatch(name):
         return False
-    # Checked against the known list first: ZoneInfo() alone would try to read paths such as "../x".
-    return name in available_timezones()
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return False
+    return True
+
+
+def is_valid(name: Optional[str]) -> bool:
+    """True only for a zone name the system knows."""
+    return bool(name) and len(name) <= MAX_LENGTH and _loads(name)
 
 
 def zone_name(stored: Optional[str]) -> str:
