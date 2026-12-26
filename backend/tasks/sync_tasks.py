@@ -484,6 +484,14 @@ def run_psn_sync(db, account) -> dict:
         account.sync_last_error = sync_state.sanitize_error(str(exc))
         logger.warning("PSN sync: authorisation expired for user %s", account.user_id)
         return {"error": "auth_expired"}
+    except (psn.PSNThrottled, psn.PSNBudgetStopped, psn.PSNUnavailable) as exc:
+        # Not a rejected sign-in: the stored message is deliberately outside
+        # sync_messages.TOKEN_EXPIRED_MESSAGES, so the daily sync keeps running.
+        account.sync_last_error = sync_state.sanitize_error(str(exc))
+        logger.warning("PSN sync stopped (%s) for user %s", type(exc).__name__, account_user_id)
+        stop_codes = {psn.PSNThrottled: "throttled", psn.PSNBudgetStopped: "budget_stopped",
+                      psn.PSNUnavailable: "unavailable"}
+        return {"error": stop_codes[type(exc)]}
     except Exception as exc:  # noqa: BLE001
         account.sync_last_error = sync_state.sanitize_error(f"PSN sync failed: {exc}")
         logger.exception("PSN sync failed for user %s", account.user_id)
