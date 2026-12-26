@@ -309,7 +309,7 @@ class _Guard:
         try:
             until = float(client.eval(
                 _LUA_ESCALATE, 2, _key(self.service, "pause"), _key(self.service, "pause_level"),
-                repr(now), repr(wanted), STATE_TTL_SECONDS, *[repr(step) for step in steps],
+                repr(now), repr(wanted), cp.DAY_COUNT_TTL_SECONDS, *[repr(step) for step in steps],
             ))
             client.delete(_key(self.service, "streak"))
         except (redis.RedisError, ValueError):

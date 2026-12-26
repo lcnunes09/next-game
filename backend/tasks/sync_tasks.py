@@ -360,11 +360,8 @@ def sync_xbox_library_task(self, user_id: int = None):
     error is recorded on the Xbox account and the task returns. It must never
     retry into a loop or take Steam down with it.
     """
-    from datetime import datetime, timezone
-
     from database import SessionLocal
     from models import PlatformAccount
-    from services import sync_state, xbox, xbox_sync
     import platforms
 
     db = SessionLocal()
@@ -374,56 +371,13 @@ def sync_xbox_library_task(self, user_id: int = None):
         if user_id is not None:
             query = query.filter(PlatformAccount.user_id == user_id)
         account = query.first()
-
-        if account is None:
-            return {"skipped": "no_xbox_account_linked"}
-        # Plain value, read before any commit can fail and expire the row.
-        account_user_id = account.user_id
-        unreadable = sync_state.skip_if_token_unreadable(db, account)
-        if unreadable:
-            return unreadable
-        if not account.oauth_token:
-            return {"skipped": "xbox_account_has_no_token"}
-
-        now = datetime.now(timezone.utc)
-        if account.sync_started_at is not None and not sync_state.is_stale(account, now):
-            return {"skipped": "sync_already_in_progress"}
-        account.sync_started_at = now
-        account.sync_queued_at = None
-        db.commit()
-
-        try:
-            snapshot, token, expires_at = run_async(xbox.fetch_library(account.oauth_token))
-            # Microsoft rotates refresh tokens; keeping the stale one would make
-            # the *next* sync fail for no visible reason.
-            account.oauth_token = token
-            account.oauth_expires_at = expires_at
-            if snapshot.get("gamertag"):
-                account.display_name = snapshot["gamertag"]
-            db.commit()
-
-            result = xbox_sync.import_library(db, account.user, snapshot["titles"])
-            account.last_sync_at = datetime.now(timezone.utc)
-            account.sync_last_error = None
-            record_playtime_snapshot(db, account_user_id, platforms.XBOX)
-            kick_details_enrichment()
-            return result
-        except xbox.XboxAuthExpired as exc:
-            account.sync_last_error = sync_state.sanitize_error(str(exc))
-            logger.warning("Xbox sync: authorisation expired for user %s", account.user_id)
-            return {"error": "auth_expired"}
-        except Exception as exc:  # noqa: BLE001
-            account.sync_last_error = sync_state.sanitize_error(f"Xbox sync failed: {exc}")
-            logger.exception("Xbox sync failed for user %s", account.user_id)
-            return {"error": "sync_failed"}
-        finally:
-            bust_stats_cache(account_user_id)
-            account.sync_started_at = None
-            db.commit()
+        return run_xbox_sync(db, account)
     except Exception as exc:  # noqa: BLE001
-        # Anything that escapes the inner handler — a bug in this task, not in
+        # Anything that escapes run_xbox_sync — a bug in this task, not in
         # Xbox. Record it anyway: a sync that vanishes without a trace is worse
         # than one that reports a fault, because the UI just says "never synced".
+        from services import sync_state
+
         logger.exception("Xbox sync crashed before it could report a failure")
         if account is not None:
             try:
@@ -438,6 +392,84 @@ def sync_xbox_library_task(self, user_id: int = None):
             db.close()
         except Exception:
             pass
+
+
+def run_xbox_sync(db, account) -> dict:
+    """
+    The Xbox sync logic, separate from the Celery wrapper so tests can call it.
+
+    A stop from the shared call rules (a cap, a rest, a slow-down) is not a
+    rejected sign-in: its message is outside sync_messages.TOKEN_EXPIRED_MESSAGES,
+    so the daily sync keeps running. A run that stops part-way still imports
+    every title it listed, and records only the titles it read in full so the
+    next run carries on with the rest (specs/platform-call-safety.md).
+    """
+    from datetime import datetime, timezone
+
+    from config import get_settings
+    from services import call_guard, call_policy, fetch_log, sync_state, xbox, xbox_sync
+    import platforms
+
+    if account is None:
+        return {"skipped": "no_xbox_account_linked"}
+    # Plain value, read before any commit can fail and expire the row.
+    account_user_id = account.user_id
+    unreadable = sync_state.skip_if_token_unreadable(db, account)
+    if unreadable:
+        return unreadable
+    if not account.oauth_token:
+        return {"skipped": "xbox_account_has_no_token"}
+
+    now = datetime.now(timezone.utc)
+    if account.sync_started_at is not None and not sync_state.is_stale(account, now):
+        return {"skipped": "sync_already_in_progress"}
+    account.sync_started_at = now
+    account.sync_queued_at = None
+    db.commit()
+
+    redis_url = get_settings().redis_url
+    try:
+        fetched_at = fetch_log.last_fetched(db, account_user_id, platforms.XBOX)
+        snapshot, token, expires_at = run_async(xbox.fetch_library(account.oauth_token, fetched_at))
+        # Microsoft rotates refresh tokens; keeping the stale one would make
+        # the *next* sync fail for no visible reason.
+        account.oauth_token = token
+        account.oauth_expires_at = expires_at
+        if snapshot.get("gamertag"):
+            account.display_name = snapshot["gamertag"]
+        db.commit()
+
+        result = xbox_sync.import_library(db, account.user, snapshot["titles"])
+        fetch_log.mark_fetched(db, account_user_id, platforms.XBOX, snapshot.get("fetched_ids", []))
+        account.last_sync_at = datetime.now(timezone.utc)
+        stopped = snapshot.get("stopped")
+        if stopped:
+            result["partial"] = stopped
+            account.sync_last_error = xbox.stop_outcome(stopped)[1]
+        else:
+            account.sync_last_error = None
+            call_guard.finish_sync(redis_url, "xbox", ok=True)
+        record_playtime_snapshot(db, account_user_id, platforms.XBOX)
+        kick_details_enrichment()
+        return result
+    except xbox.XboxAuthExpired as exc:
+        account.sync_last_error = sync_state.sanitize_error(str(exc))
+        logger.warning("Xbox sync: authorisation expired for user %s", account_user_id)
+        return {"error": "auth_expired"}
+    except (call_policy.CallBlocked, call_guard.CallFailed) as exc:
+        reason = exc.reason if isinstance(exc, call_policy.CallBlocked) else xbox.STOPPED_FAILED
+        code, message = xbox.stop_outcome(reason)
+        account.sync_last_error = message
+        logger.warning("Xbox sync stopped (%s) for user %s", reason, account_user_id)
+        return {"error": code}
+    except Exception as exc:  # noqa: BLE001
+        account.sync_last_error = sync_state.sanitize_error(f"Xbox sync failed: {exc}")
+        logger.exception("Xbox sync failed for user %s", account_user_id)
+        return {"error": "sync_failed"}
+    finally:
+        bust_stats_cache(account_user_id)
+        account.sync_started_at = None
+        db.commit()
 
 
 def run_psn_sync(db, account) -> dict:

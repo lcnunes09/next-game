@@ -1157,3 +1157,22 @@ class UserGameAchievement(Base):
 
     def __repr__(self):
         return f"<UserGameAchievement({self.external_key}, unlocked={self.unlocked})>"
+
+
+class PlatformFetchLog(Base):
+    """
+    When a platform sync last read one item (for example one Xbox title).
+
+    A capped run reads only part of a large library; the next run starts with
+    the items never read and then the oldest (services/fetch_log.py).
+    """
+    __tablename__ = "platform_fetch_log"
+    __table_args__ = (
+        UniqueConstraint("user_id", "service", "item_key", name="uq_platform_fetch_log_item"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    service = Column(String(20), nullable=False)
+    item_key = Column(String(64), nullable=False)
+    fetched_at = Column(DateTime(timezone=True), nullable=False)

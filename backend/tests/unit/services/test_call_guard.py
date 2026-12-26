@@ -313,6 +313,16 @@ class TestCircuitBreaker:
         assert guarded("xbox", Script(reply(200)), clock).status_code == 200
         assert guarded("xbox", Script(reply(200)), clock).status_code == 200  # closed again
 
+    def test_a_call_is_refused_while_another_holds_the_trial(self, fake_client, clock, monkeypatch):
+        self._open_it(clock, monkeypatch)
+        clock.t += cg.BREAKER_OPEN_SECONDS + 1
+        assert cg.claim_trial(URL, "xbox", now=clock.t) is True
+        request = Script(reply(200))
+        with pytest.raises(cp.CallBlocked) as blocked:
+            guarded("xbox", request, clock)
+        assert blocked.value.reason == cp.BREAKER_OPEN
+        assert request.calls == 0
+
     def test_only_one_trial_goes_through_at_a_time(self, fake_client, clock, monkeypatch):
         self._open_it(clock, monkeypatch)
         clock.t += cg.BREAKER_OPEN_SECONDS + 1
@@ -348,6 +358,20 @@ class TestStatedWaits:
         assert blocked.value.reason == cp.PAUSED
         assert blocked.value.until == NOON + cg.MAX_REST_SECONDS
         assert cp.paused_until(URL, "xbox", now=NOON + 1) == NOON + cg.MAX_REST_SECONDS
+
+    @pytest.mark.parametrize("header", ["1e12", "99999999999"])
+    def test_an_absurd_wait_on_the_third_slow_down_is_still_capped_at_a_day(self, fake_client, clock, header):
+        fake_client.set("calls:xbox:streak", 2)
+        with pytest.raises(cp.CallBlocked) as blocked:
+            guarded("xbox", Script(reply(429, retry_after=header)), clock)
+        assert blocked.value.until <= NOON + cg.MAX_REST_SECONDS
+        assert cp.paused_until(URL, "xbox", now=NOON + 1) <= NOON + cg.MAX_REST_SECONDS
+
+    def test_the_rest_level_is_kept_as_long_as_a_level_set_directly(self, fake_client, clock):
+        fake_client.set("calls:xbox:streak", 2)
+        with pytest.raises(cp.CallBlocked):
+            guarded("xbox", Script(reply(429)), clock)
+        assert fake_client.ttl("calls:xbox:pause_level") == cp.DAY_COUNT_TTL_SECONDS
 
     def test_an_infinite_or_unreadable_wait_is_treated_as_no_header(self, fake_client, clock):
         request = Script(reply(429, retry_after="inf"), reply(429, retry_after="soon"), reply(200))

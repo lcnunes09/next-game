@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from config import get_settings
-from services import sync_messages
+from services import call_guard, call_policy, fetch_log, sync_messages
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -138,7 +138,50 @@ def _expiry_of(oauth) -> Optional[datetime]:
         return None
 
 
-async def _with_client(oauth_token: str, work):
+#: What the shared call rules raise. Never swallowed as "this title has no data".
+GUARD_ERRORS = (call_policy.CallBlocked, call_guard.CallRejected, call_guard.CallFailed)
+
+#: Reason given when attempts ran out on server errors (the other reasons come from call_policy).
+STOPPED_FAILED = "failed"
+
+
+def guard_session(client, budget, redis_url, **hooks) -> None:
+    """
+    Send every request this client makes through the shared call rules.
+
+    xbox-webapi funnels each API request through `client.session.request`, so
+    replacing it on this one client covers the typed providers and our own raw
+    requests alike, without patching the library for the whole process.
+    Token refreshes use a different session and are not affected.
+    """
+    original = client.session.request
+
+    async def guarded(method, url, **kwargs):
+        return await call_guard.guarded_call_async(
+            redis_url, budget, lambda: original(method, url, **kwargs), **hooks
+        )
+
+    client.session.request = guarded
+
+
+def stop_outcome(reason: str) -> tuple[str, str]:
+    """The task result code and the message shown for a stop. None of these is a sign-in failure."""
+    if reason in (call_policy.SYNC_CAP, call_policy.DAILY_CAP):
+        return "limit_reached", sync_messages.XBOX_LIMIT_REACHED
+    if reason in (call_policy.PAUSED, call_policy.THROTTLED, call_policy.BREAKER_OPEN):
+        return "throttled", sync_messages.XBOX_THROTTLED
+    return "unavailable", sync_messages.XBOX_UNAVAILABLE
+
+
+async def auth_errors_as_expired(awaitable):
+    """A sign-in the service rejected is an expired authorisation; every other stop passes through."""
+    try:
+        return await awaitable
+    except call_guard.CallRejected as exc:
+        raise XboxAuthExpired(sync_messages.XBOX_AUTH_EXPIRED) from exc
+
+
+async def _with_client(oauth_token: str, work, *, guarded: bool = True):
     """
     Run `work(client)` against an authenticated Xbox client.
 
@@ -160,7 +203,10 @@ async def _with_client(oauth_token: str, work):
             raise XboxAuthExpired(sync_messages.XBOX_AUTH_EXPIRED) from exc
 
         client = XboxLiveClient(auth_mgr)
-        result = await work(client)
+        if guarded:
+            redis_url = get_settings().redis_url
+            guard_session(client, call_policy.CallBudget(redis_url, "xbox"), redis_url)
+        result = await auth_errors_as_expired(work(client))
         return result, auth_mgr.oauth.model_dump_json(), _expiry_of(auth_mgr.oauth)
 
 
@@ -175,10 +221,15 @@ async def fetch_profile(oauth_token: str) -> tuple[dict, str, Optional[datetime]
         xuid = str(client.xuid)
         return {"xuid": xuid, "gamertag": await _gamertag(client, xuid)}
 
-    return await _with_client(oauth_token, work)
+    # Linking is one profile request the person just started by signing in, and the
+    # sign-in check still runs. It stays outside the caps so a rest after a slow-down
+    # cannot make linking fail with a generic error.
+    return await _with_client(oauth_token, work, guarded=False)
 
 
-async def fetch_library(oauth_token: str) -> tuple[dict, str, Optional[datetime]]:
+async def fetch_library(
+    oauth_token: str, fetched_at: Optional[dict[str, datetime]] = None
+) -> tuple[dict, str, Optional[datetime]]:
     """
     Every Xbox title the account has played, with playtime and achievements.
 
@@ -186,29 +237,55 @@ async def fetch_library(oauth_token: str) -> tuple[dict, str, Optional[datetime]
     they carry no playtime and duplicate games the user already owns on Steam,
     so fetching their achievements would be wasted calls as well as wrong data.
     """
-    from xbox.webapi.api.provider.titlehub.models import TitleFields
-
     async def work(client):
-        xuid = str(client.xuid)
-        gamertag = await _gamertag(client, xuid)
-        response = await client.titlehub.get_title_history(
-            xuid,
-            fields=[
-                TitleFields.ACHIEVEMENT,
-                TitleFields.DETAIL,
-                TitleFields.SERVICE_CONFIG_ID,
-                TitleFields.IMAGE,
-            ],
-            max_items=1000,
-        )
-        titles = playable_titles([parse_title(t) for t in response.titles])
-        logger.info("Xbox: %d playable title(s) after filtering", len(titles))
-
-        for title, raw in _pair(titles, response.titles):
-            await _decorate(client, xuid, title, raw)
-        return {"titles": titles, "gamertag": gamertag, "xuid": xuid}
+        return await collect_library(client, fetched_at or {})
 
     return await _with_client(oauth_token, work)
+
+
+async def collect_library(client, fetched_at: dict[str, datetime]) -> dict:
+    """
+    Read the title list, then playtime and achievements one title at a time.
+
+    Titles never read come first, then the longest ago (services/fetch_log.py),
+    so a run stopped by a cap or a slow-down is continued by the next one. A
+    stop ends the loop: every title stays in the result, and the snapshot says
+    why it stopped and which titles were read in full.
+    """
+    from xbox.webapi.api.provider.titlehub.models import TitleFields
+
+    xuid = str(client.xuid)
+    gamertag = await _gamertag(client, xuid)
+    response = await client.titlehub.get_title_history(
+        xuid,
+        fields=[
+            TitleFields.ACHIEVEMENT,
+            TitleFields.DETAIL,
+            TitleFields.SERVICE_CONFIG_ID,
+            TitleFields.IMAGE,
+        ],
+        max_items=1000,
+    )
+    titles = playable_titles([parse_title(t) for t in response.titles])
+    logger.info("Xbox: %d playable title(s) after filtering", len(titles))
+
+    stopped: Optional[str] = None
+    fetched_ids: list[str] = []
+    for title, raw in fetch_log.resume_order(
+        _pair(titles, response.titles), fetched_at, key=lambda pair: pair[0].title_id
+    ):
+        try:
+            await _decorate(client, xuid, title, raw)
+        except call_policy.CallBlocked as exc:
+            stopped = exc.reason
+            break
+        except call_guard.CallFailed:
+            stopped = STOPPED_FAILED
+            break
+        fetched_ids.append(title.title_id)
+    if stopped:
+        logger.info("Xbox: stopped early (%s) after %d of %d title(s)", stopped, len(fetched_ids), len(titles))
+    return {"titles": titles, "gamertag": gamertag, "xuid": xuid, "stopped": stopped, "fetched_ids": fetched_ids}
 
 
 async def _gamertag(client, xuid: str) -> Optional[str]:
@@ -219,6 +296,8 @@ async def _gamertag(client, xuid: str) -> Optional[str]:
             for setting in user.settings:
                 if setting.id in ("Gamertag", "ModernGamertag"):
                     return setting.value
+    except GUARD_ERRORS:
+        raise
     except Exception as exc:  # noqa: BLE001
         logger.debug("Xbox: gamertag lookup failed (%s)", type(exc).__name__)
     return None
@@ -242,6 +321,8 @@ async def _decorate(client, xuid: str, title: XboxTitle, raw) -> None:
         try:
             stats = await client.userstats.get_stats(xuid, scid)
             title.playtime_minutes = _minutes_from(stats)
+        except GUARD_ERRORS:
+            raise
         except Exception as exc:  # noqa: BLE001 — a title without the stat 404s
             logger.debug("Xbox: no playtime for %s (%s)", title.name, type(exc).__name__)
 
@@ -259,6 +340,8 @@ async def _decorate(client, xuid: str, title: XboxTitle, raw) -> None:
             title.gamerscore = counts["gamerscore"]
             title.gamerscore_total = counts["gamerscore_total"]
             title.achievement_entries = parse_achievement_entries(payload)
+    except GUARD_ERRORS:
+        raise
     except Exception as exc:  # noqa: BLE001
         logger.debug("Xbox: no achievements for %s (%s)", title.name, type(exc).__name__)
 
