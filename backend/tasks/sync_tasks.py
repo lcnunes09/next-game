@@ -457,7 +457,7 @@ def run_xbox_sync(db, account) -> dict:
         logger.warning("Xbox sync: authorisation expired for user %s", account_user_id)
         return {"error": "auth_expired"}
     except (call_policy.CallBlocked, call_guard.CallFailed) as exc:
-        reason = exc.reason if isinstance(exc, call_policy.CallBlocked) else call_policy.REDIS_UNAVAILABLE
+        reason = exc.reason if isinstance(exc, call_policy.CallBlocked) else xbox.STOPPED_FAILED
         code, message = xbox.stop_outcome(reason)
         account.sync_last_error = message
         logger.warning("Xbox sync stopped (%s) for user %s", reason, account_user_id)

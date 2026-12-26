@@ -181,7 +181,7 @@ async def auth_errors_as_expired(awaitable):
         raise XboxAuthExpired(sync_messages.XBOX_AUTH_EXPIRED) from exc
 
 
-async def _with_client(oauth_token: str, work):
+async def _with_client(oauth_token: str, work, *, guarded: bool = True):
     """
     Run `work(client)` against an authenticated Xbox client.
 
@@ -203,9 +203,9 @@ async def _with_client(oauth_token: str, work):
             raise XboxAuthExpired(sync_messages.XBOX_AUTH_EXPIRED) from exc
 
         client = XboxLiveClient(auth_mgr)
-        redis_url = get_settings().redis_url
-        budget = call_policy.CallBudget(redis_url, "xbox")
-        guard_session(client, budget, redis_url)
+        if guarded:
+            redis_url = get_settings().redis_url
+            guard_session(client, call_policy.CallBudget(redis_url, "xbox"), redis_url)
         result = await auth_errors_as_expired(work(client))
         return result, auth_mgr.oauth.model_dump_json(), _expiry_of(auth_mgr.oauth)
 
@@ -221,7 +221,10 @@ async def fetch_profile(oauth_token: str) -> tuple[dict, str, Optional[datetime]
         xuid = str(client.xuid)
         return {"xuid": xuid, "gamertag": await _gamertag(client, xuid)}
 
-    return await _with_client(oauth_token, work)
+    # Linking is one profile request the person just started by signing in, and the
+    # sign-in check still runs. It stays outside the caps so a rest after a slow-down
+    # cannot make linking fail with a generic error.
+    return await _with_client(oauth_token, work, guarded=False)
 
 
 async def fetch_library(

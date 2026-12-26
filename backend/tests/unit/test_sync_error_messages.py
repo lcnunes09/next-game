@@ -22,10 +22,10 @@ REAL_MESSAGES = [
     ("This Nintendo link has expired or was already used. Start the link again.", "token_expired"),
     ("The saved sign-in for this account can't be read because the encryption "
      "key changed. Link the account again.", "token_expired"),
-    ("Xbox asked the app to slow down, so this sync read only part of the library. Your sign-in is fine. "
-     "The next sync will carry on where this one stopped.", "sync_failed"),
-    ("The app reached its own safety limit for Xbox calls, so this sync read only part of the library. "
+    ("Xbox asked the app to slow down, so this sync stopped early and some games may not be updated yet. "
      "Your sign-in is fine. The next sync will carry on where this one stopped.", "sync_failed"),
+    ("The app reached its own safety limit for Xbox calls, so this sync stopped early and some games may not "
+     "be updated yet. Your sign-in is fine. The next sync will carry on where this one stopped.", "sync_failed"),
     ("The app could not make Xbox calls safely right now. Your sign-in is fine. The next sync will try again.",
      "sync_failed"),
     ("PlayStation asked the app to slow down, so this sync stopped early. Your sign-in is fine. "

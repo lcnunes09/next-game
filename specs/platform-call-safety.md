@@ -260,7 +260,9 @@ rested or throttled runs import every listed title, record only titles read in
 full in `platform_fetch_log` (migration 0080), and store a message outside
 `TOKEN_EXPIRED_MESSAGES`. Server errors and slow-downs show as "unavailable"
 or "throttled"; only a rejected sign-in reads as expired. No Celery time limit
-is configured, so a 15-minute run is not cut short.
+is configured, so a 15-minute run is not cut short. Linking an Xbox account reads one profile
+request outside the caps (the sign-in check still runs), so a rest after a slow-down never
+makes linking fail.
 
 ### Phase 4a — PlayStation onto the shared policy
 Move the caps to the shared counter, keep

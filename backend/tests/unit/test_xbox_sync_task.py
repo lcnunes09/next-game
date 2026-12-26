@@ -126,3 +126,13 @@ def test_a_rejected_sign_in_is_the_only_thing_that_reads_as_expired(db, monkeypa
 
     assert run_xbox_sync(db, account) == {"error": "auth_expired"}
     assert account.sync_last_error in sync_messages.TOKEN_EXPIRED_MESSAGES
+
+
+def test_a_failed_call_is_logged_as_failed_not_as_a_missing_redis(db, monkeypatch, caplog):
+    user = make_user(db)
+    account = _account(db, user)
+    monkeypatch.setattr(xbox, "fetch_library", _fetch(raises=CallFailed("xbox", "server_error", 503))[0])
+    with caplog.at_level("WARNING"):
+        run_xbox_sync(db, account)
+    assert "redis_unavailable" not in caplog.text
+    assert xbox.STOPPED_FAILED in caplog.text

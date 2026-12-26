@@ -64,12 +64,12 @@ TOKEN_UNREADABLE = (
 # Xbox stops that are not a rejected sign-in. Kept out of TOKEN_EXPIRED_MESSAGES so
 # the daily sync keeps running (specs/platform-call-safety.md).
 XBOX_THROTTLED = (
-    "Xbox asked the app to slow down, so this sync read only part of the library. Your sign-in is fine. "
-    "The next sync will carry on where this one stopped."
+    "Xbox asked the app to slow down, so this sync stopped early and some games may not be updated yet. "
+    "Your sign-in is fine. The next sync will carry on where this one stopped."
 )
 XBOX_LIMIT_REACHED = (
-    "The app reached its own safety limit for Xbox calls, so this sync read only part of the library. "
-    "Your sign-in is fine. The next sync will carry on where this one stopped."
+    "The app reached its own safety limit for Xbox calls, so this sync stopped early and some games may not "
+    "be updated yet. Your sign-in is fine. The next sync will carry on where this one stopped."
 )
 XBOX_UNAVAILABLE = (
     "The app could not make Xbox calls safely right now. Your sign-in is fine. The next sync will try again."

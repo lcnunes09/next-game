@@ -262,3 +262,43 @@ def test_never_fetched_titles_come_first_then_oldest_first():
 def test_resume_order_is_stable_for_ties():
     ordered = fetch_log.resume_order(["x", "y", "z"], {}, key=lambda x: x)
     assert ordered == ["x", "y", "z"]
+
+
+# ── The real xbox-webapi Session ──────────────────────────────────────────────
+
+def test_the_real_session_methods_go_through_the_guard():
+    """`session.get` must reach the guard by calling `self.request`, not a copy of it."""
+    from xbox.webapi.api.client import Session
+
+    sent = []
+
+    async def lower(method, url, **kwargs):
+        sent.append(url)
+        return reply(429, retry_after=3) if len(sent) == 1 else reply(200)
+
+    auth = SimpleNamespace(
+        refresh_tokens=lambda: asyncio.sleep(0),
+        xsts_token=SimpleNamespace(authorization_header_value="XBL3.0 x=y"),
+        session=SimpleNamespace(request=lower),
+    )
+    client = SimpleNamespace(session=Session(auth))
+    clock = Clock()
+    xbox.guard_session(client, cp.CallBudget(URL, "xbox"), URL, clock=clock.now, sleep=clock.sleep)
+
+    response = run(client.session.get("https://example.test/a"))
+
+    assert response.status_code == 200
+    assert sent == ["https://example.test/a", "https://example.test/a"]
+    assert 3 in clock.slept
+
+
+def test_linking_reads_the_profile_outside_the_caps(monkeypatch):
+    seen = {}
+
+    async def fake_with_client(token, work, *, guarded=True):
+        seen["guarded"] = guarded
+        return "ok"
+
+    monkeypatch.setattr(xbox, "_with_client", fake_with_client)
+    assert run(xbox.fetch_profile("tok")) == "ok"
+    assert seen["guarded"] is False
