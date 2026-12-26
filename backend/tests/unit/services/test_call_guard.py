@@ -79,6 +79,8 @@ def clock():
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    # The gap wait is real time in the limiter; these tests are about the guard, so it is off.
+    monkeypatch.setattr(cp, "wait_for_gap", lambda *a, **k: None)
     monkeypatch.delenv("NG_CALLS_MAX_ATTEMPTS", raising=False)
     for service in cp.SERVICES:
         for field in ("GAP_SECONDS", "SYNC_CAP", "DAY_CAP"):
@@ -325,6 +327,140 @@ class TestCircuitBreaker:
         with pytest.raises(cp.CallBlocked) as blocked:
             guarded("xbox", Script(reply(200)), clock)
         assert blocked.value.reason == cp.BREAKER_OPEN
+
+    def test_a_failed_trial_stores_a_fresh_cool_down(self, fake_client, clock, monkeypatch):
+        """Checked on the stored end time, not on the follow-up refusal: a held trial claim
+        also refuses the next call, which would hide a breaker that did not reopen."""
+        self._open_it(clock, monkeypatch)
+        clock.t += cg.BREAKER_OPEN_SECONDS + 1
+        with pytest.raises(cg.CallFailed):
+            guarded("xbox", Script(reply(500)), clock)
+        stored = float(fake_client.get("calls:xbox:breaker"))
+        assert stored == clock.t + cg.BREAKER_OPEN_SECONDS
+
+
+class TestStatedWaits:
+    @pytest.mark.parametrize("header", ["1e12", "1e300", "99999999999"])
+    def test_an_absurd_wait_becomes_a_rest_of_at_most_a_day(self, fake_client, clock, header):
+        request = Script(reply(429, retry_after=header))
+        with pytest.raises(cp.CallBlocked) as blocked:
+            guarded("xbox", request, clock)
+        assert blocked.value.reason == cp.PAUSED
+        assert blocked.value.until == NOON + cg.MAX_REST_SECONDS
+        assert cp.paused_until(URL, "xbox", now=NOON + 1) == NOON + cg.MAX_REST_SECONDS
+
+    def test_an_infinite_or_unreadable_wait_is_treated_as_no_header(self, fake_client, clock):
+        request = Script(reply(429, retry_after="inf"), reply(429, retry_after="soon"), reply(200))
+        guarded("xbox", request, clock, rng=lambda: 0.5)
+        assert clock.slept == [1.0, 2.0]
+
+    @pytest.mark.parametrize("header", ["0", "-5", "Sat, 26 Dec 2026 11:00:00 GMT"])
+    def test_a_zero_or_past_wait_still_waits_a_second(self, fake_client, clock, header):
+        guarded("xbox", Script(reply(429, retry_after=header), reply(200)), clock)
+        assert clock.slept == [cg.MIN_RETRY_WAIT_SECONDS]
+
+    def test_a_slow_down_slows_every_process_through_the_shared_bucket(self, fake_client, clock):
+        cp._gap_bucket("xbox")
+        guarded("xbox", Script(reply(429, retry_after=7), reply(200)), clock)
+        tokens = float(fake_client.hget("ratelimit:calls_xbox", "tokens"))
+        assert tokens == pytest.approx(-7 / 3.0, abs=0.01)
+
+
+class TestRestFollowsWhatTheServiceSaid:
+    def _strikes(self, clock, monkeypatch, header):
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "1")
+        last = None
+        for _ in range(3):
+            try:
+                guarded("xbox", Script(reply(429, retry_after=header)), clock)
+            except cp.CallBlocked as blocked:
+                last = blocked
+        return last
+
+    def test_a_short_stated_wait_does_not_shorten_the_step(self, fake_client, clock, monkeypatch):
+        last = self._strikes(clock, monkeypatch, 30)
+        assert last.reason == cp.PAUSED
+        assert last.until == NOON + 3600
+
+    def test_a_longer_stated_wait_is_not_cut_to_the_step(self, fake_client, clock, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "1")
+        for _ in range(2):
+            with pytest.raises(cp.CallBlocked):
+                guarded("xbox", Script(reply(429)), clock)
+        with pytest.raises(cp.CallBlocked) as blocked:
+            guarded("xbox", Script(reply(429, retry_after=7200)), clock)
+        assert blocked.value.until == NOON + 7200
+
+    def test_two_callers_failing_together_move_up_one_step_not_two(self, fake_client, clock):
+        budget = cp.CallBudget(URL, "xbox")
+        first = cg._Guard(URL, budget, (401,), clock.now, lambda: 1.0)
+        second = cg._Guard(URL, budget, (401,), clock.now, lambda: 1.0)
+        until_first = first._escalate(NOON, None)
+        until_second = second._escalate(NOON, None)
+        assert until_first == until_second == NOON + 3600
+        assert cp.pause_level(URL, "xbox") == 1
+
+
+class TestSharedStateGoesWrong:
+    def test_a_failing_bucket_update_does_not_break_the_call(self, fake_client, clock, monkeypatch):
+        import redis
+        from services import rate_limiter as rl
+
+        cp._gap_bucket("xbox")
+
+        def boom(*args, **kwargs):
+            raise redis.ConnectionError("gone")
+
+        monkeypatch.setattr(rl, "penalize", boom)
+        assert guarded("xbox", Script(reply(429, retry_after=2), reply(200)), clock).status_code == 200
+
+    def test_a_gap_wait_that_times_out_is_reported_as_throttled(self, fake_client, clock, monkeypatch):
+        from services import rate_limiter as rl
+
+        def timeout(*args, **kwargs):
+            raise rl.RateLimitTimeout("busy")
+
+        monkeypatch.setattr(cp, "wait_for_gap", timeout)
+        request = Script(reply(200))
+        with pytest.raises(cp.CallBlocked) as blocked:
+            guarded("xbox", request, clock)
+        assert blocked.value.reason == cp.THROTTLED
+        assert request.calls == 0
+
+    def test_with_redis_down_account_routes_make_no_call(self, monkeypatch, clock):
+        monkeypatch.setattr(cp, "safe_redis_from_url", lambda url: _BrokenRedis())
+        monkeypatch.setattr(cg, "safe_redis_from_url", lambda url: _BrokenRedis())
+        request = Script(reply(200))
+        with pytest.raises(cp.CallBlocked) as blocked:
+            guarded("xbox", request, clock)
+        assert blocked.value.reason == cp.REDIS_UNAVAILABLE
+        assert request.calls == 0
+
+    def test_with_redis_down_metadata_services_still_retry(self, monkeypatch, clock):
+        monkeypatch.setattr(cp, "safe_redis_from_url", lambda url: _BrokenRedis())
+        monkeypatch.setattr(cg, "safe_redis_from_url", lambda url: _BrokenRedis())
+        request = Script(reply(429, retry_after=2), reply(200))
+        assert guarded("igdb", request, clock).status_code == 200
+        assert clock.slept == [2.0]
+
+
+class _BrokenRedis:
+    def _fail(self, *args, **kwargs):
+        import redis
+
+        raise redis.ConnectionError("connection refused")
+
+    get = hget = eval = set = delete = pipeline = incr = expire = zadd = exists = _fail
+
+
+class TestAttemptsSetting:
+    def test_a_value_above_the_maximum_is_clamped_and_warned_about(self, monkeypatch, caplog):
+        import logging
+
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "50")
+        with caplog.at_level(logging.WARNING):
+            cp.check_settings()
+        assert "NG_CALLS_MAX_ATTEMPTS" in caplog.text
 
 
 class TestAsyncVariant:

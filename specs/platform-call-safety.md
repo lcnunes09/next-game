@@ -309,4 +309,5 @@ Each has a recommendation in plain words.
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-25 | Initial draft | Claude |
+| 2026-12-26 | Phase 1b: a rest after repeated slow-downs lasts the longer of its step and the wait the service just stated (never over a day), the safer reading of "ends sooner"; a stated wait is never shorter than 1 s | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |

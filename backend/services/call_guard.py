@@ -15,9 +15,17 @@ gets the same rules, on top of the counts, caps and pauses in call_policy.py
 - other slow-downs, server errors and dropped connections wait with exponential
   backoff and full jitter;
 - three slow-downs or server errors in a row put the service to rest for 1 hour,
-  then 6 hours, then until the next UTC midnight; a clean sync starts over;
+  then 6 hours, then until the next UTC midnight, or for the wait the service just
+  stated if that is longer (never over a day); a clean sync starts over;
 - five failures within ten minutes open the circuit breaker for 15 minutes, after
   which exactly one trial call decides whether it closes.
+
+While Redis is down the account routes make no call at all (CallBudget fails closed);
+the free metadata services carry on with only the attempt limit, so there is no
+streak, rest or breaker until Redis is back. A trial call that gets any answer other
+than a slow-down or server error (a 4xx included) closes the breaker. A client's
+`auth_statuses` are checked before everything else, so a status listed there is a
+rejected sign-in even if it would otherwise count as a failure.
 
 A 404 or any other client error is returned as it is: it still counts as a call
 but is neither a slow-down nor a failure. Time, sleeping and randomness are
@@ -47,8 +55,13 @@ RETRY_AFTER_MAX_SECONDS = 15 * 60
 BACKOFF_BASE_SECONDS = 2.0
 BACKOFF_FACTOR = 2.0
 BACKOFF_MAX_SECONDS = 60.0
-DEFAULT_ATTEMPTS = 3
-MAX_ATTEMPTS_CEILING = 5
+DEFAULT_ATTEMPTS = cp.DEFAULT_ATTEMPTS
+MAX_ATTEMPTS_CEILING = cp.MAX_ATTEMPTS_CEILING
+#: No stated wait is ever shorter than this, so a header cannot turn retries into a burst.
+MIN_RETRY_WAIT_SECONDS = 1.0
+#: A rest asked for by the service is never longer than a day; nothing overrides a rest, so
+#: an absurd header must not become one.
+MAX_REST_SECONDS = 86_400.0
 
 #: Slow-downs or server errors in a row before the service is put to rest.
 STREAK_LIMIT = 3
@@ -65,6 +78,26 @@ STATE_TTL_SECONDS = 86_400
 THROTTLED_KIND = "throttled"
 SERVER_KIND = "server_error"
 TIMEOUT_KIND = "timeout"
+
+
+#: Rests the service in one step: if a rest is already running it returns that end time;
+#: otherwise it takes the step for the stored level (or the stated wait, if longer), stores
+#: the rest and raises the level.
+_LUA_ESCALATE = """
+local current = tonumber(redis.call('HGET', KEYS[1], 'until'))
+local now = tonumber(ARGV[1])
+if current and current > now then return tostring(current) end
+local level = tonumber(redis.call('GET', KEYS[2]) or '0')
+local index = math.min(level, 2) + 4
+local seconds = tonumber(ARGV[index])
+local wanted = tonumber(ARGV[2])
+if wanted > seconds then seconds = wanted end
+local finish = now + seconds
+redis.call('HSET', KEYS[1], 'until', tostring(finish))
+redis.call('EXPIRE', KEYS[1], math.ceil(seconds))
+redis.call('SET', KEYS[2], tostring(level + 1), 'EX', tonumber(ARGV[3]))
+return tostring(finish)
+"""
 
 
 class CallRejected(RuntimeError):
@@ -86,11 +119,7 @@ class CallFailed(RuntimeError):
         super().__init__(f"{service}: call failed ({kind}{'' if status is None else f', HTTP {status}'})")
 
 
-def max_attempts() -> int:
-    value = cp._read_number("NG_CALLS_MAX_ATTEMPTS")
-    if value is None:
-        return DEFAULT_ATTEMPTS
-    return max(1, min(int(value), MAX_ATTEMPTS_CEILING))
+max_attempts = cp.max_attempts
 
 
 def backoff_seconds(attempt: int, rng: Callable[[], float] = random.random) -> float:
@@ -231,15 +260,16 @@ class _Guard:
         now = self.clock()
         streak = self._record_failure(now)
         if streak >= STREAK_LIMIT:
-            raise cp.CallBlocked(self.service, cp.PAUSED, self._escalate(now))
+            raise cp.CallBlocked(self.service, cp.PAUSED, self._escalate(now, retry_after))
         if kind == THROTTLED_KIND and retry_after is not None and retry_after > RETRY_AFTER_MAX_SECONDS:
-            cp.pause(self.url, self.service, retry_after, now=now)
-            raise cp.CallBlocked(self.service, cp.PAUSED, now + retry_after)
+            rest = min(retry_after, MAX_REST_SECONDS)
+            cp.pause(self.url, self.service, rest, now=now)
+            raise cp.CallBlocked(self.service, cp.PAUSED, now + rest)
         if attempt >= self.attempts:
             if kind == THROTTLED_KIND:
                 raise cp.CallBlocked(self.service, cp.THROTTLED)
             raise CallFailed(self.service, kind, status)
-        wait = retry_after if retry_after is not None else backoff_seconds(attempt, self.rng)
+        wait = backoff_seconds(attempt, self.rng) if retry_after is None else max(retry_after, MIN_RETRY_WAIT_SECONDS)
         if kind == THROTTLED_KIND:
             self._slow_every_process(wait)
         return wait
@@ -268,24 +298,32 @@ class _Guard:
         self.client.delete(_key(self.service, "trial_claim"))
         logger.warning("%s: circuit breaker open for %d minutes", self.service, BREAKER_OPEN_SECONDS // 60)
 
-    def _escalate(self, now: float) -> float:
-        level = cp.pause_level(self.url, self.service)
-        step = PAUSE_STEPS[min(level, len(PAUSE_STEPS) - 1)]
-        seconds = step if step is not None else _next_utc_midnight(now) - now
-        cp.pause(self.url, self.service, seconds, now=now)
-        cp.set_pause_level(self.url, self.service, level + 1)
-        if self.client is not None:
-            try:
-                self.client.delete(_key(self.service, "streak"))
-            except redis.RedisError:
-                pass
-        logger.warning("%s: resting for %d minutes after repeated slow-downs", self.service, int(seconds // 60))
-        return now + seconds
+    def _escalate(self, now: float, stated: Optional[float]) -> float:
+        """Rest the service, one step longer than the last rest. One script does it, so
+        two callers failing together move up one step, not two, and share one end time."""
+        steps = [step if step is not None else _next_utc_midnight(now) - now for step in PAUSE_STEPS]
+        wanted = min(stated, MAX_REST_SECONDS) if stated is not None else 0.0
+        client = self.client
+        if client is None:
+            return now + max(steps[0], wanted)
+        try:
+            until = float(client.eval(
+                _LUA_ESCALATE, 2, _key(self.service, "pause"), _key(self.service, "pause_level"),
+                repr(now), repr(wanted), STATE_TTL_SECONDS, *[repr(step) for step in steps],
+            ))
+            client.delete(_key(self.service, "streak"))
+        except (redis.RedisError, ValueError):
+            return now + max(steps[0], wanted)
+        logger.warning("%s: resting for %d minutes after repeated slow-downs", self.service, int((until - now) // 60))
+        return until
 
     def _slow_every_process(self, seconds: float) -> None:
         bucket = f"calls_{self.service}"
         if bucket in rate_limiter.BUCKETS:
-            rate_limiter.penalize(self.url, bucket, seconds)
+            try:
+                rate_limiter.penalize(self.url, bucket, seconds)
+            except redis.RedisError:
+                logger.warning("%s: could not slow the other processes down", self.service)
 
 
 def _make_guard(redis_url, budget, auth_statuses, clock, rng) -> _Guard:
@@ -312,7 +350,10 @@ def guarded_call(
         attempt += 1
         guard.before()
         if budget.service in cp.GAP_BUCKETED:
-            cp.wait_for_gap(redis_url, budget.service)
+            try:
+                cp.wait_for_gap(redis_url, budget.service)
+            except rate_limiter.RateLimitTimeout:
+                raise cp.CallBlocked(budget.service, cp.THROTTLED) from None
         try:
             response = request()
         except transient:
@@ -350,7 +391,10 @@ async def guarded_call_async(
         attempt += 1
         guard.before()
         if budget.service in cp.GAP_BUCKETED:
-            await asyncio.to_thread(cp.wait_for_gap, redis_url, budget.service)
+            try:
+                await asyncio.to_thread(cp.wait_for_gap, redis_url, budget.service)
+            except rate_limiter.RateLimitTimeout:
+                raise cp.CallBlocked(budget.service, cp.THROTTLED) from None
         try:
             response = await request()
         except transient:
