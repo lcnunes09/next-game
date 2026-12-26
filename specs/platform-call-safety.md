@@ -210,9 +210,12 @@ and ships first, because it fixes the most harmful bug.
 **Goal**: tested `services/call_policy.py` with day and sync counts, caps, pause
 state and settings with ceilings; not yet used by any client.
 **Changes**: `backend/services/call_policy.py`, `backend/config.py`,
-`.env.example`. The database change for resuming is named here: a
-`platform_fetch_log` table (user, service, game, last fetched at) with an Alembic
-migration, written by the clients and read by the resume order.
+`.env.example`. Limits are read straight from the environment by
+`call_policy.py` (24 values from one table) instead of 24 fields in `config.py`.
+Only the Xbox gap uses a capacity-1 bucket here; PSN and Nintendo keep theirs
+until their own phases. The database change for resuming (a
+`platform_fetch_log` table: user, service, game, last fetched at, with an
+Alembic migration) moves to Phase 3, where Xbox first writes and reads it.
 **Test plan**: caps stop calls; counts expire; capacity-1 bucket gives a real
 gap; settings above the ceiling are clamped with a warning; Redis down fails
 closed for platform services and degrades for metadata.

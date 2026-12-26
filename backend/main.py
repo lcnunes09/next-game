@@ -54,6 +54,7 @@ async def lifespan(app: FastAPI):
             "Embedding model warmup failed at startup — will lazy-load on first use", exc_info=True
         )
     _startup_token_check()
+    _startup_call_limits_check()
     yield
 
 
@@ -86,6 +87,12 @@ def run_token_check(db) -> None:
             counts["unreadable"], counts["key"],
         )
     log.info("Token check: %s", counts)
+
+
+def _startup_call_limits_check() -> None:
+    from services import call_policy
+
+    call_policy.check_settings()
 
 
 def _startup_token_check() -> None:
