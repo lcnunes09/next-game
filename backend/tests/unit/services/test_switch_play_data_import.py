@@ -18,6 +18,11 @@ from services import nintendo, nintendo_sync
 from tests.conftest import make_user
 
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("open_nintendo_calls")
+
+
 def _day(date: str, played: list[tuple[str, str, int]] | None) -> dict:
     """One day of the reply. played: (application_id, title, minutes); None or
     an empty list is a day on which nothing was played."""

@@ -17,6 +17,9 @@ from tests.conftest import make_user
 TODAY = date(2026, 12, 24)
 
 
+pytestmark = pytest.mark.usefixtures("open_nintendo_calls")
+
+
 def _day(day: str, *games: tuple[str, str, int]) -> dict:
     return {
         "date": day,
@@ -279,7 +282,7 @@ class TestProbeGet:
         def too_slow(*a, **k):
             raise RateLimitTimeout("nintendo_moon")
 
-        monkeypatch.setattr(nintendo, "acquire", too_slow)
+        monkeypatch.setattr(nintendo, "_call", too_slow)
         assert nintendo.probe_get("tok", DAILY, {}).status is None
 
     @respx.mock

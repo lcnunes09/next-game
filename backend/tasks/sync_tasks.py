@@ -618,7 +618,8 @@ def run_switch_sync(db, account) -> dict:
     from datetime import datetime, timezone
 
     import platforms
-    from services import nintendo, nintendo_sync, sync_state
+    from config import get_settings
+    from services import call_guard, nintendo, nintendo_sync, sync_state
 
     if account is None:
         return {"skipped": "no_switch_account_linked"}
@@ -649,6 +650,7 @@ def run_switch_sync(db, account) -> dict:
         result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        call_guard.finish_sync(get_settings().redis_url, "nintendo", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.SWITCH)
         kick_details_enrichment()
         return result

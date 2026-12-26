@@ -281,8 +281,9 @@ class TestExpiryIsAWholeNumber:
         assert ttl == int(ttl) and ttl >= 60
 
     def test_a_slow_bucket_can_be_acquired_against_a_strict_redis(self, fake_client, clock):
-        # nintendo_moon: capacity 2 / rate 0.11 * 10 = 181.8 seconds before rounding.
-        wait = rl.try_acquire("redis://fake", "nintendo_moon", lane=rl.Lane.INTERACTIVE)
+        # A 9 second gap is a rate of 0.111/s, so capacity / rate * 10 is a fraction before rounding.
+        from services import call_policy
+        wait = rl.try_acquire("redis://fake", call_policy._gap_bucket("nintendo"), lane=rl.Lane.INTERACTIVE)
         assert wait == 0.0
 
     def test_the_expiry_sent_to_redis_is_a_whole_number(self, fake_client, clock):
@@ -294,6 +295,7 @@ class TestExpiryIsAWholeNumber:
             return real_eval(script, numkeys, *args)
 
         fake_client.eval = spy
-        rl.try_acquire("redis://fake", "nintendo_moon", lane=rl.Lane.INTERACTIVE)
+        from services import call_policy
+        rl.try_acquire("redis://fake", call_policy._gap_bucket("nintendo"), lane=rl.Lane.INTERACTIVE)
         ttl_arg = float(seen[0][-1])
         assert ttl_arg == int(ttl_arg)

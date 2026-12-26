@@ -283,6 +283,18 @@ counted), like Xbox linking.
 ### Phase 4b — Nintendo
 Move to the shared policy and to fail closed. The `nintendo_moon` bucket keeps capacity 2 only if a test shows two calls in a row stay within the 9 s average; otherwise it moves to capacity 1. **Tests**: Redis down refuses calls
 (behaviour change); cap gives `partial`; 429 pauses.
+**Built**: the `nintendo_moon` bucket is gone. Every request goes through one wrapper
+(`nintendo._call`): the shared caps, rests and breaker, then a 9 s gap on a one-call
+bucket (capacity 1, because capacity 2 would let two calls go back to back, which
+averages 4.5 s, not 9 s). With no Redis nothing is sent. A 429, outage or dropped
+connection feeds the shared streak; the token request no longer reads any HTTP error
+as a stopped link (only a rejection does), so a slow-down can no longer mark the link
+as needing to be redone. Differences from the plan: a stop ends the sync with nothing
+imported (the daily summaries are summed per title, so a half-read set would
+under-count) instead of `partial`; linking is counted but not paced or refused by the
+caps (three calls, once, started by a person), and a link that would sit behind a sync
+no longer waits for it. The history diagnostic is counted too and reports "not reached"
+when held back.
 
 ### Phase 4c — Steam
 Move the existing 429 handling onto `guarded_call`. **Tests**: existing Steam
@@ -334,4 +346,5 @@ Each has a recommendation in plain words.
 | 2026-12-26 | Phase 1b: a rest after repeated slow-downs lasts the longer of its step and the wait the service just stated (never over a day), the safer reading of "ends sooner"; a stated wait is never shorter than 1 s | Claude |
 | 2026-12-26 | Phase 3: Xbox on the shared rules, fetch log table and resume order built | Claude |
 | 2026-12-26 | Phase 4a: PSN on the shared rules; a stop ends the sync with nothing imported rather than partial | Claude |
+| 2026-12-26 | Phase 4b: Nintendo on the shared rules, fails closed, 9 s one-call gap, slow-downs no longer read as a stopped link | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |

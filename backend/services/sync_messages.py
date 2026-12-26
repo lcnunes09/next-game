@@ -79,6 +79,19 @@ XBOX_UNAVAILABLE = (
     "The app could not make Xbox calls safely right now. Your sign-in is fine. The next sync will try again."
 )
 
+SWITCH_THROTTLED = (
+    "Nintendo asked the app to slow down, so this sync stopped early. Your link is fine. "
+    "The next sync will try again later."
+)
+SWITCH_LIMIT_REACHED = (
+    "The app reached its own safety limit for Nintendo calls, so this sync stopped before anything "
+    "was updated. Your link is fine. Try again later."
+)
+SWITCH_BUDGET_UNAVAILABLE = (
+    "The app could not check its Nintendo safety limit, so it did not call Nintendo. "
+    "Your link is fine. Try again shortly."
+)
+
 SWITCH_LINK_STOPPED = (
     "This Nintendo Switch link has stopped working — link it again "
     "from Settings."
@@ -97,4 +110,5 @@ ALL_CLASSIFIED = (
     "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
     "PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_LIMIT_REACHED", "PSN_UNAVAILABLE",
     "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE", "XBOX_THROTTLED", "XBOX_LIMIT_REACHED", "XBOX_UNAVAILABLE",
+    "SWITCH_THROTTLED", "SWITCH_LIMIT_REACHED", "SWITCH_BUDGET_UNAVAILABLE",
 )
