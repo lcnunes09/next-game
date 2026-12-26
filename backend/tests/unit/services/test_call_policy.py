@@ -35,6 +35,7 @@ def _clean(monkeypatch):
         for field in ("GAP_SECONDS", "SYNC_CAP", "DAY_CAP"):
             monkeypatch.delenv(f"NG_CALLS_{service.upper()}_{field}", raising=False)
     cp._warned.clear()
+    cp._registered_gaps.clear()
     rl._local_last_acquire.clear()
     yield
     cp._warned.clear()
@@ -211,6 +212,83 @@ class TestRedisDown:
         assert blocked.value.reason == cp.SYNC_CAP
 
 
+class _BrokenRedis:
+    """A client that exists but whose server is gone, as in a real outage."""
+
+    def _fail(self, *args, **kwargs):
+        import redis
+
+        raise redis.ConnectionError("connection refused")
+
+    get = hget = eval = set = delete = pipeline = _fail
+
+
+@pytest.fixture
+def broken_redis(monkeypatch):
+    monkeypatch.setattr(cp, "safe_redis_from_url", lambda url: _BrokenRedis())
+
+
+class TestRealRedisOutage:
+    @pytest.mark.parametrize("service", ["xbox", "psn", "nintendo"])
+    def test_account_routes_stop_with_a_typed_reason(self, broken_redis, service):
+        with pytest.raises(cp.CallBlocked) as blocked:
+            cp.CallBudget(URL, service).before_call(now=NOON)
+        assert blocked.value.reason == cp.REDIS_UNAVAILABLE
+
+    @pytest.mark.parametrize("service", ["igdb", "hltb", "steam_web", "steam_store", "steamspy"])
+    def test_metadata_services_carry_on_under_the_sync_cap(self, broken_redis, service, monkeypatch):
+        monkeypatch.setenv(f"NG_CALLS_{service.upper()}_SYNC_CAP", "2")
+        budget = cp.CallBudget(URL, service)
+        for _ in range(2):
+            budget.before_call(now=NOON)
+            budget.after_call(now=NOON)  # must not raise: the request already went out
+        with pytest.raises(cp.CallBlocked) as blocked:
+            budget.before_call(now=NOON)
+        assert blocked.value.reason == cp.SYNC_CAP
+
+    def test_counting_pausing_and_reading_never_raise(self, broken_redis):
+        cp.record_call(URL, "xbox", now=NOON)
+        cp.pause(URL, "xbox", 60, now=NOON)
+        cp.set_pause_level(URL, "xbox", 2)
+        assert cp.calls_today(URL, "xbox", now=NOON) is None
+        assert cp.paused_until(URL, "xbox", now=NOON) is None
+        assert cp.pause_level(URL, "xbox") == 0
+        assert all(row["calls_today"] is None for row in cp.usage(URL, now=NOON))
+
+
+class TestStoredStateEdges:
+    def test_an_unreadable_pause_stops_an_account_route_but_not_metadata(self, fake_client):
+        fake_client.hset("calls:xbox:pause", "until", "garbage")
+        fake_client.hset("calls:igdb:pause", "until", "garbage")
+        with pytest.raises(cp.CallBlocked) as blocked:
+            cp.CallBudget(URL, "xbox").before_call(now=NOON)
+        assert blocked.value.reason == cp.REDIS_UNAVAILABLE
+        cp.CallBudget(URL, "igdb").before_call(now=NOON)
+        assert cp.paused_until(URL, "xbox", now=NOON) is None
+
+    @pytest.mark.parametrize("seconds", [0, -5])
+    def test_a_pause_of_nothing_stores_nothing(self, fake_client, seconds):
+        cp.pause(URL, "xbox", seconds, now=NOON)
+        assert fake_client.keys("calls:xbox:pause") == []
+
+    def test_the_pause_level_is_stored_and_cleared(self, fake_client):
+        assert cp.pause_level(URL, "xbox") == 0
+        cp.set_pause_level(URL, "xbox", 2)
+        assert cp.pause_level(URL, "xbox") == 2
+        assert 0 < fake_client.ttl("calls:xbox:pause_level") <= 3 * DAY
+        cp.set_pause_level(URL, "xbox", 0)
+        assert cp.pause_level(URL, "xbox") == 0
+
+    def test_a_day_boundary_inside_one_run_starts_a_fresh_day_count(self, fake_client, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_NINTENDO_DAY_CAP", "1")
+        budget = cp.CallBudget(URL, "nintendo")
+        budget.before_call(now=NOON)
+        budget.after_call(now=NOON)
+        with pytest.raises(cp.CallBlocked):
+            cp.CallBudget(URL, "nintendo").before_call(now=NOON + 60)
+        cp.CallBudget(URL, "nintendo").before_call(now=NOON + DAY)  # a new UTC day
+
+
 class TestGapBetweenCalls:
     def test_two_back_to_back_xbox_calls_are_a_full_gap_apart(self, fake_client, monkeypatch):
         now = {"t": NOON}
@@ -227,6 +305,12 @@ class TestGapBetweenCalls:
         monkeypatch.setattr(rl.time, "time", lambda: now["t"])
         cp.try_gap(URL, "xbox")
         assert cp.try_gap(URL, "xbox") == pytest.approx(6.0, abs=0.05)
+
+    def test_the_bucket_is_built_once_per_gap_value(self, fake_client):
+        cp.try_gap(URL, "xbox")
+        first = rl.BUCKETS["calls_xbox"]
+        cp.try_gap(URL, "xbox")
+        assert rl.BUCKETS["calls_xbox"] is first
 
     def test_a_service_with_its_own_bucket_keeps_it(self):
         with pytest.raises(cp.UnknownService):

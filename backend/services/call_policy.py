@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
+import redis
+
 from services import rate_limiter
 from services.redis_client import safe_redis_from_url
 
@@ -166,6 +168,25 @@ def check_settings() -> None:
 
 
 # ── Redis state ──────────────────────────────────────────────────────────────
+#
+# Two workers can each pass before_call() and overshoot a day cap by about one
+# call apiece; for Xbox the one-call bucket serialises calls, so the overshoot
+# is negligible. A pause is written by one atomic script, so two writers cannot
+# leave the shorter one in place.
+
+class _StateUnavailable(RuntimeError):
+    """The shared state cannot be read right now (Redis down or a corrupt value)."""
+
+
+#: Sets the pause only when it ends later than the one already stored.
+_LUA_PAUSE = """
+local current = tonumber(redis.call('HGET', KEYS[1], 'until'))
+if current and current >= tonumber(ARGV[1]) then return 0 end
+redis.call('HSET', KEYS[1], 'until', ARGV[1])
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+return 1
+"""
+
 
 def _day(now: float) -> str:
     return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
@@ -179,57 +200,111 @@ def _pause_key(service: str) -> str:
     return f"calls:{service}:pause"
 
 
+def _level_key(service: str) -> str:
+    return f"calls:{service}:pause_level"
+
+
 def _client(redis_url: Optional[str]):
     return safe_redis_from_url(redis_url) if redis_url else None
 
 
+def _count(redis_url: Optional[str], service: str, now: float) -> Optional[int]:
+    """Today's count; None when there is no Redis; raises _StateUnavailable on an error."""
+    client = _client(redis_url)
+    if client is None:
+        return None
+    try:
+        raw = client.get(_day_key(service, now))
+        return int(raw) if raw is not None else 0
+    except (redis.RedisError, ValueError) as exc:
+        raise _StateUnavailable(str(exc)) from exc
+
+
+def _pause_end(redis_url: Optional[str], service: str, now: float) -> Optional[float]:
+    client = _client(redis_url)
+    if client is None:
+        return None
+    try:
+        raw = client.hget(_pause_key(service), "until")
+        until = float(raw) if raw is not None else None
+    except (redis.RedisError, ValueError) as exc:
+        raise _StateUnavailable(str(exc)) from exc
+    return until if until is not None and until > now else None
+
+
 def record_call(redis_url: Optional[str], service: str, *, now: Optional[float] = None) -> None:
-    """Count one real outbound request for today (UTC). No-op when Redis is down."""
+    """Count one real outbound request for today (UTC). Never raises: the request already went out."""
     _spec_for(service)
     client = _client(redis_url)
     if client is None:
         return
     key = _day_key(service, now if now is not None else time.time())
-    pipe = client.pipeline()
-    pipe.incr(key)
-    pipe.expire(key, DAY_COUNT_TTL_SECONDS)
-    pipe.execute()
+    try:
+        pipe = client.pipeline()
+        pipe.incr(key)
+        pipe.expire(key, DAY_COUNT_TTL_SECONDS)
+        pipe.execute()
+    except redis.RedisError:
+        logger.warning("Could not count a %s call; the day count may be low", service)
 
 
 def calls_today(redis_url: Optional[str], service: str, *, now: Optional[float] = None) -> Optional[int]:
     """Calls made today (UTC), or None when the count cannot be read."""
     _spec_for(service)
-    client = _client(redis_url)
-    if client is None:
+    try:
+        return _count(redis_url, service, now if now is not None else time.time())
+    except _StateUnavailable:
         return None
-    raw = client.get(_day_key(service, now if now is not None else time.time()))
-    return int(raw) if raw is not None else 0
 
 
 def pause(redis_url: Optional[str], service: str, seconds: float, *, now: Optional[float] = None) -> None:
     """Put a service on pause for `seconds`, shared by every process. Never shortens a longer pause."""
     _spec_for(service)
     client = _client(redis_url)
-    if client is None:
+    if client is None or seconds <= 0:
         return
     now = now if now is not None else time.time()
-    until = now + seconds
-    current = paused_until(redis_url, service, now=now)
-    if current is not None and current >= until:
-        return
-    client.set(_pause_key(service), repr(until), ex=max(1, math.ceil(seconds)))
+    try:
+        client.eval(_LUA_PAUSE, 1, _pause_key(service), repr(now + seconds), max(1, math.ceil(seconds)))
+    except redis.RedisError:
+        logger.warning("Could not pause %s; the pause was not stored", service)
 
 
 def paused_until(redis_url: Optional[str], service: str, *, now: Optional[float] = None) -> Optional[float]:
     _spec_for(service)
+    try:
+        return _pause_end(redis_url, service, now if now is not None else time.time())
+    except _StateUnavailable:
+        return None
+
+
+def pause_level(redis_url: Optional[str], service: str) -> int:
+    """How many pauses in a row the service has had (0 when none). Stored so the
+    next pause can be longer than the last; the steps themselves come with the retry rules."""
+    _spec_for(service)
     client = _client(redis_url)
     if client is None:
-        return None
-    raw = client.get(_pause_key(service))
-    if raw is None:
-        return None
-    until = float(raw)
-    return until if until > (now if now is not None else time.time()) else None
+        return 0
+    try:
+        raw = client.get(_level_key(service))
+        return int(raw) if raw is not None else 0
+    except (redis.RedisError, ValueError):
+        return 0
+
+
+def set_pause_level(redis_url: Optional[str], service: str, level: int) -> None:
+    """Store the level (0 clears it). It outlives the pause itself, for three days."""
+    _spec_for(service)
+    client = _client(redis_url)
+    if client is None:
+        return
+    try:
+        if level <= 0:
+            client.delete(_level_key(service))
+        else:
+            client.set(_level_key(service), int(level), ex=DAY_COUNT_TTL_SECONDS)
+    except redis.RedisError:
+        logger.warning("Could not store the pause level for %s", service)
 
 
 # ── One run's allowance ──────────────────────────────────────────────────────
@@ -253,15 +328,19 @@ class CallBudget:
 
     def before_call(self, *, now: Optional[float] = None) -> None:
         now = now if now is not None else time.time()
-        if _client(self._url) is None:
-            if self._spec.account_route:
-                raise CallBlocked(self.service, REDIS_UNAVAILABLE)
-        else:
-            until = paused_until(self._url, self.service, now=now)
+        try:
+            if _client(self._url) is None:
+                raise _StateUnavailable("no Redis")
+            until = _pause_end(self._url, self.service, now)
             if until is not None:
                 raise CallBlocked(self.service, PAUSED, until)
-            if (calls_today(self._url, self.service, now=now) or 0) >= self.limits.day_cap:
+            if (_count(self._url, self.service, now) or 0) >= self.limits.day_cap:
                 raise CallBlocked(self.service, DAILY_CAP)
+        except _StateUnavailable:
+            # Cannot count: an unofficial account route makes no call; a free
+            # metadata service carries on under its sync cap alone.
+            if self._spec.account_route:
+                raise CallBlocked(self.service, REDIS_UNAVAILABLE) from None
         if self.sync_calls >= self.limits.sync_cap:
             raise CallBlocked(self.service, SYNC_CAP)
 
@@ -272,6 +351,9 @@ class CallBudget:
 
 # ── Spacing ──────────────────────────────────────────────────────────────────
 
+_registered_gaps: dict[str, float] = {}
+
+
 def _gap_bucket(service: str) -> str:
     """A bucket that holds one call, so back-to-back calls are a full gap apart
     (the buckets in rate_limiter.py hold two to five and so allow a burst)."""
@@ -279,7 +361,9 @@ def _gap_bucket(service: str) -> str:
         raise UnknownService(f"{service!r} keeps its own bucket in rate_limiter.py")
     name = f"calls_{service}"
     gap = limits_for(service).gap_seconds
-    rate_limiter.BUCKETS[name] = rate_limiter.Bucket(name, rate=1.0 / gap, capacity=1, reserve=0)
+    if _registered_gaps.get(name) != gap:
+        rate_limiter.BUCKETS[name] = rate_limiter.Bucket(name, rate=1.0 / gap, capacity=1, reserve=0)
+        _registered_gaps[name] = gap
     return name
 
 
