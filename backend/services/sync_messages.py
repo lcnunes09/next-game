@@ -37,6 +37,23 @@ PSN_CODE_STOPPED = (
 )
 PSN_AUTH_MISSING = "The PlayStation authorisation is missing. Link the account again."
 
+# Reasons a PlayStation sync stopped that are NOT a rejected sign-in. They must stay out
+# of TOKEN_EXPIRED_MESSAGES: that list switches the daily sync off until the user links
+# again (specs/platform-call-safety.md).
+PSN_THROTTLED = (
+    "PlayStation asked the app to slow down, so this sync stopped early. Your sign-in is fine. "
+    "The next sync will try again later."
+)
+PSN_BUDGET_STOPPED = (
+    "The app paused PlayStation calls to stay within its own safety limit. Your sign-in is fine. "
+    "Try again in about 15 minutes."
+)
+PSN_BUDGET_UNAVAILABLE = (
+    "The app could not check its PlayStation safety limit, so it did not call PlayStation. "
+    "Your sign-in is fine. Try again shortly."
+)
+PSN_UNAVAILABLE = "PlayStation did not answer properly. Your sign-in is fine. The next sync will try again."
+
 # The saved sign-in exists but cannot be read: the token encryption key was lost
 # or changed (specs/token-encryption.md). Nothing is deleted; linking again fixes it.
 TOKEN_UNREADABLE = (
@@ -60,5 +77,6 @@ TOKEN_EXPIRED_MESSAGES = frozenset({
 ALL_CLASSIFIED = (
     "STEAM_PROFILE_PRIVATE", "STEAM_PROFILE_NOT_FOUND", "XBOX_AUTH_EXPIRED", "PSN_SESSION_EXPIRED",
     "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
+    "PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_UNAVAILABLE",
     "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE",
 )

@@ -56,6 +56,58 @@ class PSNAuthenticationError(RuntimeError):
     """The npsso is malformed, expired, or otherwise doesn't work."""
 
 
+class PSNStopped(RuntimeError):
+    """Base of the stops that are not a rejected sign-in; routes answer them as temporary."""
+
+
+class PSNThrottled(PSNStopped):
+    """Sony answered 429: it asked the app to slow down. The sign-in is fine."""
+
+
+class PSNBudgetStopped(PSNStopped):
+    """The app's own request budget stopped the sync before Sony was called. The sign-in is fine."""
+
+
+class PSNUnavailable(PSNStopped):
+    """Sony failed to answer (server error, timeout, dropped connection). The sign-in is fine."""
+
+
+def _classify_fetch_error(
+    exc: Exception, sign_in_message: str = sync_messages.PSN_CODE_STOPPED
+) -> Optional[Exception]:
+    """
+    Why a library fetch failed, as an error that says so — or None when the cause is
+    not recognised, so the caller re-raises the original instead of guessing.
+
+    Only a rejected sign-in may become PSNAuthenticationError: the daily sync stops on
+    that and stays stopped until the user links again, so a slow-down or an outage
+    must never be reported as one (specs/platform-call-safety.md, Phase 2).
+
+    How PSNAWP reports each case was read from its source (3.0.3): a 429 raises
+    PSNAWPTooManyRequestsError and a 5xx PSNAWPServerError, both carrying only the
+    response text (no headers, so no Retry-After); a rejected code or token raises
+    PSNAWPAuthenticationError, PSNAWPInvalidTokenError or, for a 401,
+    PSNAWPUnauthorizedError. PSNAWP does not retry by itself.
+    """
+    import requests
+    from psnawp_api.core import psnawp_exceptions as px
+
+    if isinstance(exc, psn_rate_limit.PSNRateLimitExceeded):
+        return PSNBudgetStopped(sync_messages.PSN_BUDGET_STOPPED)
+    if isinstance(exc, psn_rate_limit.PSNRateLimitUnavailable):
+        return PSNBudgetStopped(sync_messages.PSN_BUDGET_UNAVAILABLE)
+    if isinstance(exc, px.PSNAWPTooManyRequestsError):
+        return PSNThrottled(sync_messages.PSN_THROTTLED)
+    if isinstance(exc, (px.PSNAWPServerError, requests.ConnectionError, requests.Timeout)):
+        return PSNUnavailable(sync_messages.PSN_UNAVAILABLE)
+    if isinstance(exc, (px.PSNAWPAuthenticationError, px.PSNAWPInvalidTokenError, px.PSNAWPUnauthorizedError)):
+        # The code expires roughly every 10 days with no silent renewal (confirmed
+        # against a real account — Sony's own refresh token lifetime), so this is the
+        # expected way for a sign-in to end.
+        return PSNAuthenticationError(sign_in_message)
+    return None
+
+
 @dataclass
 class PSNTitle:
     """One PlayStation title, normalised into the shape user_game_sources expects."""
@@ -119,8 +171,13 @@ def exchange_npsso(npsso: str) -> dict:
     try:
         client = psnawp.me()
         client.trophy_summary()  # forces the exchange; cheapest real call that exists
-    except Exception as exc:  # noqa: BLE001 — any of PSNAWP's several auth exceptions
-        raise PSNAuthenticationError(sync_messages.PSN_CODE_REJECTED) from exc
+    except Exception as exc:  # noqa: BLE001
+        # A code that fails for a reason nobody recognised is still reported as rejected:
+        # the user is pasting a fresh one and can try again.
+        raise (
+            _classify_fetch_error(exc, sign_in_message=sync_messages.PSN_CODE_REJECTED)
+            or PSNAuthenticationError(sync_messages.PSN_CODE_REJECTED)
+        ) from exc
 
     authenticator = getattr(psnawp, "authenticator", None)
     expires_at = None
@@ -251,12 +308,10 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
         played = list(client.title_stats(limit=limit))
         trophy_titles = list(client.trophy_titles(limit=limit))
     except Exception as exc:  # noqa: BLE001
-        # By far the most likely cause at sync time, not just a generic
-        # failure: the code expires roughly every 10 days with no silent
-        # renewal (confirmed against a real account — Sony's own refresh
-        # token lifetime, not PSNAWP's ~60-day documentation). Naming that
-        # up front means the next occurrence reads as expected, not alarming.
-        raise PSNAuthenticationError(sync_messages.PSN_CODE_STOPPED) from exc
+        classified = _classify_fetch_error(exc)
+        if classified is None:
+            raise  # unknown: recorded as a failed sync, never as an expired code
+        raise classified from exc
 
     trophies_by_name = {normalise(getattr(t, "title_name", "") or ""): t for t in trophy_titles}
     # Fallback pass only — an edition-stripped key that collides with a

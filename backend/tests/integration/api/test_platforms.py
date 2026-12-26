@@ -128,6 +128,17 @@ class TestLinkPlaystation:
         assert response.status_code == 400
         assert "didn't work" in response.json()["detail"]
 
+    async def test_a_budget_stop_is_a_temporary_failure_not_a_rejected_code(self, client: AsyncClient, db):
+        from models import PlatformAccount
+        from services.psn import PSNBudgetStopped
+
+        with patch("api.platforms.psn.exchange_npsso", side_effect=PSNBudgetStopped("Paused for safety.")):
+            response = await client.post("/api/platforms/playstation/link", json={"npsso": "fresh-value"})
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Paused for safety."
+        assert db.query(PlatformAccount).filter_by(platform=platforms.PLAYSTATION).count() == 0
+
     async def test_a_bad_npsso_does_not_create_an_account(self, client: AsyncClient, db):
         from models import PlatformAccount
         from services.psn import PSNAuthenticationError

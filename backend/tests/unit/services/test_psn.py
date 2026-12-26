@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import psn
+from services import psn, psn_rate_limit, sync_messages
 
 
 def _title(name="Bloodborne", title_id="PPSA00001_00", hours=10, last_played=None, image_url=None, category=None):
@@ -585,7 +585,7 @@ class TestExchangeNpsso:
     def test_a_bad_npsso_raises_a_clear_error_not_a_raw_library_exception(self, monkeypatch):
         class _BrokenClient(_FakeClient):
             def trophy_summary(self):
-                raise RuntimeError("401 Unauthorized")
+                raise _psnawp_error("PSNAWPUnauthorizedError")
 
         monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
 
@@ -595,7 +595,7 @@ class TestExchangeNpsso:
     def test_a_sync_time_auth_failure_also_raises_the_domain_error(self, monkeypatch):
         class _BrokenClient(_FakeClient):
             def title_stats(self, limit=None):
-                raise RuntimeError("401 Unauthorized")
+                raise _psnawp_error("PSNAWPUnauthorizedError")
 
         monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
 
@@ -610,12 +610,54 @@ class TestExchangeNpsso:
         """
         class _BrokenClient(_FakeClient):
             def title_stats(self, limit=None):
-                raise RuntimeError("401 Unauthorized")
+                raise _psnawp_error("PSNAWPUnauthorizedError")
 
         monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
 
         with pytest.raises(psn.PSNAuthenticationError, match="10 days"):
             psn.fetch_library("expired-npsso")
+
+
+class TestLinkingReportsWhyItStopped:
+    """Linking with a fresh code must not say "code rejected" when the real reason
+    was the app's own budget or a Sony outage."""
+
+    def _link_failing_with(self, monkeypatch, error):
+        class _BrokenClient(_FakeClient):
+            def trophy_summary(self):
+                raise error
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
+        return psn.exchange_npsso("fresh-npsso")
+
+    def test_a_rejected_code_still_says_so(self, monkeypatch):
+        with pytest.raises(psn.PSNAuthenticationError) as caught:
+            self._link_failing_with(monkeypatch, _psnawp_error("PSNAWPAuthenticationError"))
+        assert str(caught.value) == sync_messages.PSN_CODE_REJECTED
+
+    def test_an_unrecognised_failure_keeps_the_old_rejected_message(self, monkeypatch):
+        with pytest.raises(psn.PSNAuthenticationError) as caught:
+            self._link_failing_with(monkeypatch, ValueError("surprise"))
+        assert str(caught.value) == sync_messages.PSN_CODE_REJECTED
+
+    @pytest.mark.parametrize("error", [
+        psn_rate_limit.PSNRateLimitExceeded("full"),
+        psn_rate_limit.PSNRateLimitUnavailable("down"),
+    ])
+    def test_a_budget_stop_is_not_called_a_rejected_code(self, monkeypatch, error):
+        with pytest.raises(psn.PSNBudgetStopped):
+            self._link_failing_with(monkeypatch, error)
+
+    def test_a_slow_down_and_an_outage_are_not_called_a_rejected_code(self, monkeypatch):
+        with pytest.raises(psn.PSNThrottled):
+            self._link_failing_with(monkeypatch, _psnawp_error("PSNAWPTooManyRequestsError"))
+        with pytest.raises(psn.PSNUnavailable):
+            self._link_failing_with(monkeypatch, _psnawp_error("PSNAWPServerError"))
+
+    def test_all_three_stops_share_one_base_class(self):
+        for cls in (psn.PSNThrottled, psn.PSNBudgetStopped, psn.PSNUnavailable):
+            assert issubclass(cls, psn.PSNStopped)
+            assert not issubclass(cls, psn.PSNAuthenticationError)
 
 
 # ── Rate limiting ─────────────────────────────────────────────────────────────
@@ -697,3 +739,75 @@ class TestFetchTrophyDetail:
         monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
 
         assert psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps5") is None
+
+
+# ── Why a library fetch failed ──────────────────────────────────────────────
+# specs/platform-call-safety.md, Phase 2. Only a rejected sign-in may be
+# reported as one: that report stops the daily sync until the user links again.
+# A budget stop, a slow-down from Sony, or a Sony outage must say what it was.
+
+class _FailingClient(_FakeClient):
+    def __init__(self, error):
+        super().__init__()
+        self._error = error
+
+    def title_stats(self, limit=None):
+        raise self._error
+
+
+def _fetch_failing_with(monkeypatch, error):
+    monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_FailingClient(error)))
+    return psn.fetch_library("fake-npsso")
+
+
+def _psnawp_error(name):
+    from psnawp_api.core import psnawp_exceptions
+
+    return getattr(psnawp_exceptions, name)("{}")
+
+
+class TestFetchFailureReasons:
+    @pytest.mark.parametrize("name", [
+        "PSNAWPAuthenticationError", "PSNAWPUnauthorizedError", "PSNAWPInvalidTokenError",
+    ])
+    def test_a_rejected_sign_in_stays_a_sign_in_failure(self, monkeypatch, name):
+        with pytest.raises(psn.PSNAuthenticationError) as caught:
+            _fetch_failing_with(monkeypatch, _psnawp_error(name))
+        assert str(caught.value) == sync_messages.PSN_CODE_STOPPED
+
+    def test_a_429_from_sony_is_throttled_not_a_sign_in_failure(self, monkeypatch):
+        with pytest.raises(psn.PSNThrottled) as caught:
+            _fetch_failing_with(monkeypatch, _psnawp_error("PSNAWPTooManyRequestsError"))
+        assert str(caught.value) == sync_messages.PSN_THROTTLED
+
+    def test_the_apps_own_budget_stop_is_not_a_sign_in_failure(self, monkeypatch):
+        error = psn_rate_limit.PSNRateLimitExceeded("100 requests already made")
+        with pytest.raises(psn.PSNBudgetStopped) as caught:
+            _fetch_failing_with(monkeypatch, error)
+        assert str(caught.value) == sync_messages.PSN_BUDGET_STOPPED
+
+    def test_an_unreachable_budget_store_is_its_own_reason(self, monkeypatch):
+        error = psn_rate_limit.PSNRateLimitUnavailable("Redis is unreachable")
+        with pytest.raises(psn.PSNBudgetStopped) as caught:
+            _fetch_failing_with(monkeypatch, error)
+        assert str(caught.value) == sync_messages.PSN_BUDGET_UNAVAILABLE
+
+    @pytest.mark.parametrize("make_error", [
+        lambda: _psnawp_error("PSNAWPServerError"),
+        lambda: __import__("requests").ConnectionError("reset"),
+        lambda: __import__("requests").Timeout("slow"),
+    ])
+    def test_an_outage_is_unavailable_not_a_sign_in_failure(self, monkeypatch, make_error):
+        with pytest.raises(psn.PSNUnavailable) as caught:
+            _fetch_failing_with(monkeypatch, make_error())
+        assert str(caught.value) == sync_messages.PSN_UNAVAILABLE
+
+    def test_anything_unrecognised_is_not_called_a_sign_in_failure(self, monkeypatch):
+        """Unknown errors surface as themselves (recorded as a failed sync), never as an
+        expired code."""
+        with pytest.raises(ValueError):
+            _fetch_failing_with(monkeypatch, ValueError("surprise"))
+
+    def test_none_of_the_new_messages_count_as_a_failed_sign_in(self):
+        for name in ("PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_UNAVAILABLE"):
+            assert getattr(sync_messages, name) not in sync_messages.TOKEN_EXPIRED_MESSAGES, name

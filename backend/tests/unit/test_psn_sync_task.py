@@ -142,6 +142,49 @@ class TestAuthExpired:
         assert account.sync_started_at is None
 
 
+class TestFailuresThatAreNotASignInFailure:
+    """A budget stop, a slow-down from Sony or an outage must leave the account signed in,
+    so the daily sync stays on (specs/platform-call-safety.md, Phase 2)."""
+
+    @pytest.mark.parametrize("error_name,code,message_name", [
+        ("PSNThrottled", "throttled", "PSN_THROTTLED"),
+        ("PSNBudgetStopped", "budget_stopped", "PSN_BUDGET_STOPPED"),
+        ("PSNUnavailable", "unavailable", "PSN_UNAVAILABLE"),
+    ])
+    def test_the_account_is_left_signed_in(self, db, monkeypatch, error_name, code, message_name):
+        from services import psn, sync_messages
+        from services.sync_status import SYNC_FAILED, classify_error
+
+        user = make_user(db)
+        account = _account(db, user)
+        message = getattr(sync_messages, message_name)
+
+        def stop(token):
+            raise getattr(psn, error_name)(message)
+
+        monkeypatch.setattr("services.psn.fetch_library", stop)
+
+        result = run_psn_sync(db, account)
+
+        assert result == {"error": code}
+        db.refresh(account)
+        assert account.sync_last_error == message
+        assert account.sync_last_error not in sync_messages.TOKEN_EXPIRED_MESSAGES
+        assert classify_error(account.sync_last_error) == SYNC_FAILED
+        assert account.sync_started_at is None
+
+    def test_the_daily_sync_still_considers_the_account(self, db, monkeypatch):
+        from services import psn, scheduled_syncs, sync_messages
+
+        user = make_user(db)
+        account = _account(db, user)
+        account.sync_last_error = sync_messages.PSN_BUDGET_STOPPED
+        db.commit()
+        monkeypatch.setattr("services.unlock_backfill.psn_has_headroom", lambda: True)
+
+        assert scheduled_syncs._skip_reason(account, datetime.now(timezone.utc)) is None
+
+
 class TestUnexpectedFailure:
     def test_a_generic_failure_is_recorded_not_raised(self, db, monkeypatch):
         user = make_user(db)

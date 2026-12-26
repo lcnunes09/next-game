@@ -233,6 +233,13 @@ working", after a short spike on how PSNAWP reports a 429 and its headers; new m
 sync on; a real rejected code still marks it failed; an unreadable token maps to
 `sign_in_failed`.
 
+### Phase 2b — Leftovers from Phase 2
+Phase 2 shipped the typed stops (`PSNThrottled`, `PSNBudgetStopped`,
+`PSNUnavailable`), used by the sync, linking and the PS Plus catalog sync. Still
+to do: replace the message-text list (`TOKEN_EXPIRED_MESSAGES`) with a stored
+outcome, show the status in Settings, and add a test that an unreadable stored
+token maps to `sign_in_failed`.
+
 ### Phase 3 — Xbox
 **Goal**: Xbox calls are paced, capped, counted and handle 429.
 **First**: a short spike on how `xbox-webapi` reports a 429, its headers, and

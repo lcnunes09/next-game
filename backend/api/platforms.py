@@ -399,6 +399,8 @@ def link_playstation(
         identity = psn.exchange_npsso(npsso)
     except psn.PSNAuthenticationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except psn.PSNStopped as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
     account = sync_state.ensure_account(
         db, user, platforms.PLAYSTATION,
@@ -441,6 +443,8 @@ def sync_ps_plus_catalog(user: User = Depends(current_user), db: Session = Depen
         result = ps_plus_sync.sync_catalog(db, account)
     except psn.PSNAuthenticationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except psn.PSNStopped as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
     return {"status": "synced", **result}
 
