@@ -229,7 +229,7 @@ C is deferred (Phase 5), with the explanation below.
 **Trigger to revisit**: after the Phase 4 sources have been in use for about
 30 days, count how often the answer card ended with "I cannot check <X>" for the
 same reason (the chat feedback counts already record "this is wrong" and
-thumbs; Phase 4a adds a counter of "could not check" lines by reason). Revisit
+thumbs; Phase 4a-3 adds a counter of "could not check" lines by reason). Revisit
 when one reason accounts for a repeated, owner-visible gap (proposed: 10 or more
 in a month) that no source in 3j can close, or when the owner asks. The
 revisit is a spec revision with a provider comparison (price, terms on AI
@@ -260,8 +260,9 @@ use and storage, key handling for forks) before any code.
   with the switch and the source shown in answers; off for any search API.
   IGDB and the Steam store are already used by the app for enrichment, so a
   title-only lookup adds no new third party. Sources added in 3j (price
-  comparison, Wikidata) are new third parties: proposed default in open
-  question N2.
+  comparison, Wikidata) are new third parties that also see the machine's
+  address and User-Agent, so they stay **off until the owner answers open
+  question N2**.
   Three things are stated plainly rather than hidden: (a) a lookup also
   reveals the machine's IP address and the app's User-Agent to that service;
   (b) a chat lookup sends a title the player just typed (it could be a gift),
@@ -287,7 +288,9 @@ use and storage, key handling for forks) before any code.
   found" result 1 hour (so a typo is not retried in a loop). Every cached
   fact keeps its fetch date, which is what the answer prints.
 - A fork inherits all of this. Lookups identify themselves with the shared
-  descriptive User-Agent from the policy spec.
+  descriptive User-Agent from the policy spec; that helper arrives in the
+  policy's Phase 6, so Phase 4a-1 sets its own descriptive User-Agent until it
+  exists, in one place so the move is a rename.
 - Per-source limits from 3j are enforced as sub-limits too (for example the
   price source's published window), and a source that answers 429 is rested
   by the breaker, not retried.
@@ -373,21 +376,22 @@ about 250 tokens when given to the model.
 
 ### 3j. Sources reviewed (2026-12-26)
 
-Research was done on the public documentation pages named in the last column.
-Where a page did not state a term, the cell says **not stated**; Phase 0
-confirms each before code is written (a source whose terms cannot be confirmed
+Research was done on public documentation pages through a fetch helper; the
+spec's review could not re-open them, so **every figure and term below is "as
+read on 2026-12-26, to re-confirm in Phase 0"**, not only the cells that say
+**not stated**. Phase 0 confirms each before code is written (a source whose terms cannot be confirmed
 is dropped, not assumed). Terms can change; the spike records the date it read
 them.
 
 | Source | What it gives | Terms and limits found | Key and cost | Freshness | Can it be kept correct? | Fork safety | Verdict |
 |---|---|---|---|---|---|---|---|
-| **IGDB** (already used) | Series ids, release dates, platforms, genres and modes, critic and user rating fields, websites and external ids (field names confirmed in Phase 0) | A Twitch staff forum reply (Jan 2020) says the single free tier may be used commercially; formal terms are in the Twitch developer agreement (not re-read here). Rate limit: confirm in the spike | App credentials already required, free | Updated by the community; new games can lag | Yes for typed fields, with a fetch date | A fork needs its own credentials (already true) | **Adopt** (core) |
+| **IGDB** (already used) | Series ids, release dates, platforms, genres and modes, critic and user rating fields, websites and external ids (field names confirmed in Phase 0) | A Twitch staff forum reply (Jan 2020) says the single free tier may be used commercially; formal terms are in the Twitch developer agreement (not re-read here). Rate limit: documented as 4 requests per second, the figure `platform-call-safety.md` also uses; Phase 0 cites the current Twitch developer agreement and the IGDB API docs, since the forum reply is weak evidence | App credentials already required, free | Updated by the community; new games can lag | Yes for typed fields, with a fetch date | A fork needs its own credentials (already true) | **Adopt** (core) |
 | **Steam store: price, details** | Price in one region and currency, sale flag, free flag, removed-from-sale signal | The Steam Web API terms (updated 2010) allow 100,000 calls a day and say Valve may change or end the API without notice; store endpoint terms **not stated**. No key for the store endpoints | None | Live | Yes, with date and region; shape is confirmed by recorded fixtures and a contract test | Within the shared call policy | **Adopt**, Steam only |
 | **Steam store: player reviews summary** | Positive share, review count, score label | A news report says the old store review endpoint was switched off on 2026-10-22 in favour of the documented `IUserReviewsService` method, which needs no key and may be cached up to 10 minutes for anonymous calls, with a lower shared rate limit (secondary source; Phase 0 confirms the live state) | None | Live, cache 10 min or more | Yes, numbers only with count and date | Rate limit shared per address; 429 respected | **Adopt**, numbers only. Review text is not read by the model |
-| **IsThereAnyDeal API** | Current prices and deals by country across many stores, historical low, store and DRM, bundles, subscription membership with leaving date, Metascore in game info, Steam app id as an external id | Provided "in good faith", as-is, access may be denied without notice; limit 1,000 requests per 5 minutes per verified account (planned reduction for unverified), 429 with Retry-After, working around limits causes a ban; commercial use, caching and attribution **not stated on the page read** (must be read in the full terms in Phase 0) | API key from a registered app; some endpoints need approval; cost **not stated** | Not stated; per-offer timestamps are used if present | Yes for prices as "per ITAD, store, price, region, date"; a store absent from its list is "cannot check"; subscription coverage is checked in Phase 0 | Each fork registers its own key; an unstable endpoint is marked as such in the docs and is not used | **Adopt** for multi-store price, deals and subscription membership, behind its own switch and key (Phase 4b) |
+| **IsThereAnyDeal API** | Current prices and deals by country across many stores, historical low, store and DRM, bundles, subscription membership with leaving date, Metascore in game info (Metacritic data may carry its own redistribution terms; checked in Phase 0), Steam app id as an external id | Provided "in good faith", as-is, access may be denied without notice; limit 1,000 requests per 5 minutes per verified account (planned reduction for unverified), 429 with Retry-After, working around limits causes a ban; commercial use, caching and attribution **not stated on the page read** (must be read in the full terms in Phase 0) | API key from a registered app; some endpoints need approval; cost **not stated** | Not stated; per-offer timestamps are used if present | Yes for prices as "per ITAD, store, price, region, date"; a store absent from its list is "cannot check"; subscription coverage is checked in Phase 0 | Each fork registers its own key; an unstable endpoint is marked as such in the docs and is not used | **Adopt** for multi-store price, deals and subscription membership, behind its own switch and key (Phase 4b) |
 | **GG.deals API** | Prices and deals per store, hourly database | Free for personal, non-commercial hobby projects only; the source must be credited with a link on every screen that shows its data and only API-supplied links may be used; 100 records per minute and 1,000 per hour; caching **not stated** | Free key; commercial plan by contact | Hourly | Yes, with date | Non-commercial limit and the attribution rule fit a hobby fork, not a commercial one | **Leave out for now.** Same job as ITAD with a narrower licence; kept as the fallback if ITAD terms fail the Phase 0 check |
 | **CheapShark API** | Deals for Steam, Green Man Gaming, Fanatical and others | Free, no key, descriptive User-Agent required; its own deal links are mandatory for tracked stores; building a cached catalog by mass requests can cause a permanent block | None | Not stated | Partial store list | Safe for forks if used one title at a time | **Leave out.** Narrower store list than ITAD, and the mandatory-links rule conflicts with showing store links built from stored data |
-| **OpenCritic** | Top critic average, percent recommended | A commercial review aggregator; **no official public API page was found in this research**, only third-party scrapers, so no terms can be cited | n/a | n/a | No source to cite | n/a | **Leave out.** Critic scores come from IGDB and the price source instead. Revisit only if an official API with terms appears |
+| **OpenCritic** | Top critic average, percent recommended | A commercial review aggregator; **no official public API page was found by two searches**, only third-party scrapers; the search was inconclusive, so Phase 0 looks again before this verdict is final | n/a | n/a | No source to cite | n/a | **Leave out.** Critic scores come from IGDB and the price source instead. Revisit only if an official API with terms appears |
 | **Wikidata** | Release dates, developer, publisher, series, and the Steam app id property, as structured, public-domain (CC0) data | CC0, attribution requested not required; send a descriptive User-Agent, avoid bursts, stop on 429 and obey Retry-After; the page states these interfaces are not guaranteed stable and dumps are not current | None | Edited by volunteers; can be wrong or stale | Only via an exact Steam app id or IGDB external id match; never by name; shown as "per Wikidata, <date>" | Shared limits, no key | **Adopt as a secondary source** for general facts IGDB lacks (Phase 4c) |
 | **Wikipedia article text** | Prose summaries | Text licence requires attribution and share-alike (terms page not re-read here); articles can describe a different game with the same name | None | Volunteer edited | A free-text summary cannot be checked field by field | n/a | **Leave out.** Prose cannot meet the typed-fields rule (3f) |
 | **MobyGames API** | Game facts, genres, platforms | Free for non-profit use only; commercial use needs contact; 360 requests per hour and no more than one per second; caching and attribution **not stated** | Key from the profile | Recent-changes window of 21 days | Yes for typed fields | A key per fork, and the non-profit limit | **Leave out.** Adds little over IGDB and Wikidata |
@@ -421,9 +425,9 @@ key, over its cap or unreachable is named in that line.
 ## 4. Implementation plan
 
 Each phase is one small PR, tests first (red, green, refactor). Phases 1 to 3
-need no new outside calls.
+add no new service (the Phase 1a backfill uses the existing IGDB cap).
 
-### Phase 0: Prerequisites and spike (docs only, no feature code)
+### Phase 0: Prerequisites and spike (read-only, no feature code)
 
 **Goal**: Remove the unknowns that decide the data model and the sources.
 
@@ -431,13 +435,20 @@ need no new outside calls.
 - PR 445 is merged: IGDB search failures are no longer shown as "Nothing
   found". The chat's online lookup reuses `search_igdb_candidates(strict=True)`
   and the same `IgdbUnavailable` handling; nothing else is needed from it.
-- A short read-only spike, recorded in the change log: which IGDB fields
+- A short read-only spike, run by the owner or a thread with network access
+  to these hosts, recorded in a separate note under `notes/` (not the change
+  log), whose conclusions then update 3a, 3j and 4: which IGDB fields
   identify a series (collections, franchises) and which carry store links and
   external ids; what the Steam store response says for a game removed from
   sale and for a free game; and how a Steam price response depends on the
   region (a price is only stated with its currency and region, see 3a).
   If a field we need does not exist, the matching row in 3a moves to "cannot
   state" before any code is written.
+- **Existing Steam review calls**: `services/steam_reviews.py` still calls the
+  old `appreviews` URL. If the 3j report is right that it was switched off on
+  2026-10-22, the app's current review enrichment may already return nothing.
+  The spike checks a live response first; if it fails, a separate fix PR moves
+  the call to the documented method, without waiting for Phase 4a-1.
 - The same spike re-reads, for each source adopted in 3j, the terms for
   commercial use, caching and attribution, the published rate limit and the
   key process; checks the price source's coverage of the stores and of
@@ -515,12 +526,22 @@ absent when the answer is only about ownership.
 
 **Changes**: `backend/services/profile_card.py` (lines, floors, hide state,
 notes; a small table or columns on `UserProfile`, migration);
-`GET/PUT /api/profile/card`; the picks module's profile answers read the card
-(3i). Floors are settings; a tuned floor is recorded in the change log.
+`GET/PUT /api/profile/card`. Floors are settings; a tuned floor is recorded in
+the change log.
 
 **Test plan**: unit per floor (one below, one at the floor); hidden line
 absent; notes length limit; notes never appear as claims; the profile answer
 and the card agree.
+
+### Phase 3a-2: Profile answers read the card (backend)
+
+**Goal**: One source of truth for profile answers (3i).
+
+**Changes**: the picks module's profile answers read the card instead of
+computing their own totals.
+
+**Test plan**: the answer and the card agree; a hidden line is absent from the
+answer; existing profile-answer tests stay green.
 
 ### Phase 3b: Settings page for the card (frontend)
 
@@ -544,26 +565,24 @@ recorded here), reasons from visible card lines only.
 a hidden line is never a reason; band edges at and either side of each
 threshold; a game not in the library is scored.
 
-### Phase 4a: Online lookup core, IGDB and Steam (backend, Settings, CLI)
+### Phase 4a-1: Lookup core and IGDB (backend, CLI)
 
-**Goal**: Fill series gaps and add Steam price and sale status, Steam review
-summary and IGDB ratings and general facts, bounded and visible.
+**Goal**: The bounded, visible lookup machinery, with IGDB as its first source.
 
 **Changes**:
 - `backend/services/chat_lookup.py`: `LookupKey` (title or id only), a small
   source registry (name, switch, caps, cache lifetime), IGDB series refresh and
-  details, Steam store check and review summary through `guarded_call()` or the
-  interactive lane, caches and caps from 3e, source and date on every result,
-  and the "Checked" and "could not check" lines (3j).
-- Setting and CLI: a feature switch spelled like the existing `ai`,
-  `daily-sync` and `lan` switches, which stay top-level
-  (`next-game chat-lookups on|off|status`; `status` lists each source), with
-  help and an example, a line in `docs/commands.md`, and a line in
-  `cli-command-groups.md` recording that it is a switch, not a group member. It
-  is separate from `ai`, so lookups can be off while the AI stays on.
-- Card sections: "About" (typed general facts), "Scores" (numbers with source,
-  count and date), "Price on Steam".
-- A counter of "could not check" lines by reason, for the trigger in 3c.
+  details (ratings, general facts), through `guarded_call()` or the interactive
+  lane, caches and caps from 3e, source and date on every result, and the
+  "Checked" and "could not check" lines (3j). Sets its own descriptive
+  User-Agent (3e).
+- CLI: a feature switch spelled like the existing `ai`, `daily-sync` and `lan`
+  switches, which stay top-level (`next-game chat-lookups on|off|status`;
+  `status` lists each source), with help and an example, a line in
+  `docs/commands.md`, and a line in `cli-command-groups.md` recording that it
+  is a switch, not a group member. It is separate from `ai`.
+- Card sections: "About" (typed general facts) and "Scores" (numbers with
+  source, count and date) from IGDB.
 - Offline behaviour from 3h.
 
 **Test plan**: Unit: outbound-payload test (nothing but a `LookupKey` reaches
@@ -571,6 +590,33 @@ a client); caps, cache, negative cache; 429 and Retry-After honoured; offline
 and off paths produce the fixed lines; a score is never shown without its count
 and date. Contract tests with recorded fixtures of the real response shapes (no
 live calls in CI).
+
+### Phase 4a-2: Steam price and review summary (backend)
+
+**Goal**: Steam price, sale and delisting status, and the review summary
+numbers, through the same core.
+
+**Changes**: a Steam source in the registry (price in the configured region
+with currency, sale flag, removed-from-sale signal, positive share and count
+from the documented reviews method), card section "Price on Steam", and the
+README privacy lines on address and User-Agent exposure, typed titles and fork
+credentials.
+
+**Test plan**: recorded fixtures for a priced game, a free game and a game
+removed from sale; no region setting shows no price; review numbers always
+carry count and date; a failed call is "could not reach Steam", never "no
+reviews".
+
+### Phase 4a-3: Settings and counters (frontend, backend)
+
+**Goal**: The owner sees and controls the lookups.
+
+**Changes**: Settings section listing each source with its status and today's
+count against the cap, per-source switches, and the counter of "could not
+check" lines by reason used by the trigger in 3c.
+
+**Test plan**: component tests; accessibility check of the switches; counters
+match the backend.
 
 ### Phase 4b: Multi-store prices and subscription membership (backend, Settings)
 
@@ -582,7 +628,9 @@ switch and key setting (`.env.example`, `.env.tpl`, Settings status "needs a
 key"), prices for the player's configured region only, store and currency
 printed, subscription membership with its leaving date where Phase 0 verified
 coverage, its own sub-limit inside 3e, and the attribution the terms require.
-Starts after Phase 4a and after Phase 0 confirms the terms.
+Adds a service row for the price source to `platform-call-safety.md` (caps,
+breaker) in the same PR, and README privacy lines for this third party.
+Starts after Phase 4a-1 and after Phase 0 confirms the terms.
 
 **Test plan**: recorded fixtures; no key gives the "needs a key" status and the
 "cannot check" line; a store absent from the response is named as not
@@ -598,8 +646,12 @@ name search), typed fields only (release date, developer, publisher, series),
 shown as "per Wikidata, <date>", conflicts with IGDB shown as two labelled
 values, never merged.
 
-**Test plan**: a name-only match yields nothing; a conflict shows both values;
-429 handling; the User-Agent is present; no free-text field reaches a prompt.
+Adds a service row for Wikidata to `platform-call-safety.md` in the same PR,
+and README privacy lines for this third party.
+
+**Test plan**: a name-only match yields nothing; an id that maps to two items
+yields nothing; a conflict shows both values; 429 handling; the User-Agent is
+present; no free-text field reaches a prompt.
 
 ### Phase 5 (optional, only if the owner says go): search API
 
@@ -630,7 +682,7 @@ check drops the paragraph and the code-only card stands.
       clear switch and the source shown in answers; off for any search API.
       Widened: the chat must also be able to get reviews and general
       information about a game, not only series lists and prices, so the lookup
-      set is wider (3j, Phases 4a to 4c).
+      set is wider (3j, Phases 4a-1 to 4c).
 - [x] **3. Search API.** Deferred. 3c now explains what it would add, its costs
       and risks, and the trigger for revisiting.
 - [x] **4. Price and delisting.** Steam is stated first. The owner wants the
@@ -647,8 +699,8 @@ check drops the paragraph and the code-only card stands.
 - [x] **8. Floors in 3g.** As recommended; tuned on the real library in
       Phase 3.
 - [x] **9. Dependency on the platform-call-safety spec.** Phases 1 to 3 go
-      first; Phase 4a starts after that spec's Phase 1a, or uses the existing
-      limiter with matching setting names. Phases 4b and 4c follow 4a.
+      first; Phase 4a-1 starts after that spec's Phase 1a, or uses the existing
+      limiter with matching setting names. Phases 4a-2 to 4c follow.
 - [ ] **10. Closing paragraph (Phase 6).** To be decided after using the card
       for a while.
 
@@ -660,8 +712,9 @@ Each has a recommendation, which is the default if there is no answer.
       IsThereAnyDeal, Wikidata; leave out the rest. *Recommend yes, with
       Phase 0 allowed to drop any source whose terms do not allow this use.*
 - [ ] **N2. Default for the two new third parties** (price source, Wikidata).
-      Both receive only a title or id. *Recommend on once configured: the
-      price source is on only when its key is present, Wikidata on by default,
+      Both receive only a title or id, plus the machine's address and the
+      app's User-Agent. **Until answered, both are off.** *Recommend on once
+      configured: the price source only when its key is present, Wikidata on,
       each with its own switch and listed in the README privacy section.*
 - [ ] **N3. Price region.** One store region setting, default the app's
       configured country (3a). *Recommend yes; with no region set, no price is
@@ -682,3 +735,4 @@ Each has a recommendation, which is the default if there is no answer.
 | 2026-12-25 | Initial draft | Claude |
 | 2026-12-25 | Review fixes: PR 445 merged (failed lookup is never "not found"); ids not title stems decide ownership, stems are possible matches only; band thresholds; shared service caps; query escaping; privacy lines; Steam price region setting; interplay with the picks, glossary and feedback specs; smaller phases; switch placement | Claude |
 | 2026-12-26 | Owner answers to section 5 recorded. Online lookups widened to reviews and general facts (requirements, 3a, 3d, 3e). New 3c explanation of what a search API adds, its costs and risks, and the trigger to revisit. New 3j reviewing candidate sources (terms, limits, keys, freshness, fork safety) with a recommendation. Phase 0 extended to confirm terms; Phase 4 split into 4a, 4b and 4c. New open questions N1 to N5 | Claude |
+| 2026-12-26 | Review fixes: new third parties stay off until N2 is answered; figures in 3j labelled to re-confirm; Phase 0 checks the existing Steam review call; OpenCritic and IGDB rate-limit wording; User-Agent fallback; Phase 4a split into 4a-1 to 4a-3; picks refactor split out of 3a (3a-2); service rows for the price source and Wikidata; README lines for each new third party | Claude |
