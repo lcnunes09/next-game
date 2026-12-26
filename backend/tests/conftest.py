@@ -206,10 +206,10 @@ def _no_real_rate_limit_wait(request, monkeypatch):
     long after any individual test's own concern, eventually stalling
     unrelated tests for tens of seconds. Patching the one function both
     `acquire`/`acquire_async` funnel through (`try_acquire`) neutralizes it
-    for every test by default. test_rate_limiter.py exercises the real
-    module directly and opts itself out.
+    for every test by default. test_rate_limiter.py and test_call_policy.py
+    exercise the real module directly and opt themselves out.
     """
-    if "test_rate_limiter" in request.node.nodeid:
+    if "test_rate_limiter" in request.node.nodeid or "test_call_policy" in request.node.nodeid:
         yield
         return
     from services import rate_limiter
