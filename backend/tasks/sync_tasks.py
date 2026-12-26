@@ -1299,6 +1299,76 @@ def games_needing_reviews(db, limit: int) -> list:
     return games
 
 
+#: A Steam reviews call that fails this many games in a row means the endpoint
+#: itself is down or changed; stop the batch rather than keep asking.
+REVIEW_FAILURE_STREAK_LIMIT = 3
+
+
+def run_review_enrichment(db) -> dict:
+    """
+    One batch of review enrichment (the body of enrich_reviews_task, split out
+    so it can be tested without Celery).
+
+    A game is only marked reviews_exhausted_at after a *successful* Steam
+    reply with fewer reviews than the target. A failed call (SteamReviewsError)
+    or a rate limit leaves the game unmarked so a later run tries it again.
+    """
+    from datetime import datetime, timezone
+    from services.steam_reviews import fetch_reviews, SteamRateLimitError, SteamReviewsError
+    from services.rate_limiter import RateLimitTimeout
+    from api.dataset import _save_reviews
+
+    games = games_needing_reviews(db, REVIEW_ENRICH_BATCH)
+    enriched = 0
+    failure_streak = 0
+    any_success = False
+    for game in games:
+        try:
+            reviews = run_async(fetch_reviews(game.steam_appid, num=REVIEWS_PER_GAME_TARGET))
+            failure_streak = 0
+            any_success = True
+            if reviews:
+                saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
+                enriched += saved
+            # Fewer than requested means Steam genuinely has no more to
+            # give, not that this game just hasn't been reached enough
+            # times yet — without marking that, this game (and every
+            # other one like it) gets re-selected by every future run
+            # forever, since its count can never reach the target.
+            if len(reviews) < REVIEWS_PER_GAME_TARGET:
+                game.reviews_exhausted_at = datetime.now(timezone.utc)
+                db.commit()
+        except RateLimitTimeout:
+            # Budget exhausted, not just this game — steam_store is
+            # shared with storesearch/SteamSpy lookups too, so every
+            # remaining game here would wait on the same drained bucket.
+            logger.info("Review enrichment stopping early — rate limit budget exhausted")
+            break
+        except SteamRateLimitError:
+            # fetch_reviews already penalized the shared steam_store
+            # bucket on the 429 — every process backs off from that,
+            # no separate sleep needed here.
+            pass
+        except SteamReviewsError as exc:
+            # A failed call is not "no reviews": leave the game unmarked.
+            failure_streak += 1
+            logger.warning("Review enrichment: Steam call failed for appid %s: %s", game.steam_appid, exc)
+            # Stop only if nothing has worked yet this batch (endpoint down).
+            # After a success, a few persistently failing games must not
+            # starve the games queued behind them.
+            if failure_streak >= REVIEW_FAILURE_STREAK_LIMIT and not any_success:
+                logger.warning("Review enrichment stopping early — %d Steam failures in a row", failure_streak)
+                break
+        except Exception:
+            logger.exception("Review enrichment failed for appid %s", game.steam_appid)
+            db.rollback()
+    if enriched > 0:
+        import threading
+        from api.dataset import _embed_reviews_bg
+        threading.Thread(target=_embed_reviews_bg, daemon=True).start()
+    return {"enriched_games": len(games), "new_reviews": enriched}
+
+
 @celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
 def enrich_reviews_task(self):
     """
@@ -1307,48 +1377,11 @@ def enrich_reviews_task(self):
     queued for embedding so RAG can use them in recommendation explanations.
     See games_needing_reviews for the prioritization this draws its batch from.
     """
-    from datetime import datetime, timezone
     from database import SessionLocal
-    from services.steam_reviews import fetch_reviews, SteamRateLimitError
-    from services.rate_limiter import RateLimitTimeout
-    from api.dataset import _save_reviews
 
     db = SessionLocal()
     try:
-        games = games_needing_reviews(db, REVIEW_ENRICH_BATCH)
-        enriched = 0
-        for game in games:
-            try:
-                reviews = run_async(fetch_reviews(game.steam_appid, num=REVIEWS_PER_GAME_TARGET))
-                if reviews:
-                    saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
-                    enriched += saved
-                # Fewer than requested means Steam genuinely has no more to
-                # give, not that this game just hasn't been reached enough
-                # times yet — without marking that, this game (and every
-                # other one like it) gets re-selected by every future run
-                # forever, since its count can never reach the target.
-                if len(reviews) < REVIEWS_PER_GAME_TARGET:
-                    game.reviews_exhausted_at = datetime.now(timezone.utc)
-                    db.commit()
-            except RateLimitTimeout:
-                # Budget exhausted, not just this game — steam_store is
-                # shared with storesearch/SteamSpy lookups too, so every
-                # remaining game here would wait on the same drained bucket.
-                logger.info("Review enrichment stopping early — rate limit budget exhausted")
-                break
-            except SteamRateLimitError:
-                # fetch_reviews already penalized the shared steam_store
-                # bucket on the 429 — every process backs off from that,
-                # no separate sleep needed here.
-                pass
-            except Exception:
-                db.rollback()
-        if enriched > 0:
-            import threading
-            from api.dataset import _embed_reviews_bg
-            threading.Thread(target=_embed_reviews_bg, daemon=True).start()
-        return {"enriched_games": len(games), "new_reviews": enriched}
+        return run_review_enrichment(db)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=120)
     finally:
