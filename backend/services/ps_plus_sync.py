@@ -35,8 +35,10 @@ import platforms
 import subscriptions
 from config import get_settings
 from models import GamePlatformRef, PlatformAccount
-from services import psn_rate_limit, sync_messages
-from services.psn import PSNAuthenticationError, _classify_fetch_error, _make_client
+from services import call_guard, psn_rate_limit, sync_messages
+from services.psn import (
+    PSNAuthenticationError, PSNThrottled, PSNUnavailable, _classify_fetch_error, _make_client,
+)
 from services.subscription_matching import build_normalised_index, find_or_create_game, sweep_stale_entries, upsert_entry
 
 logger = logging.getLogger(__name__)
@@ -80,15 +82,35 @@ def _fetch_page(access_token: str, start: int) -> dict:
         "extensions": json.dumps(extensions),
     })
 
-    psn_rate_limit.enforce_budget(settings.redis_url, 1)
+    try:
+        guard = psn_rate_limit.before_request(settings.redis_url)
+    except Exception as exc:  # noqa: BLE001
+        raise (_classify_fetch_error(exc) or exc) from exc
     try:
         with httpx.Client(timeout=20) as client:
             resp = client.get(
                 f"{API_URL}?{query}",
                 headers={"Authorization": f"Bearer {access_token}", "content-type": "application/json"},
             )
-    finally:
-        psn_rate_limit.record(settings.redis_url, 1)  # counts even a failed attempt
+    except httpx.TransportError as exc:  # timeouts and dropped connections
+        psn_rate_limit.record(settings.redis_url, 1)  # it still reached Sony's server
+        call_guard.end_call(guard, call_guard.TIMEOUT_KIND)
+        raise PSNUnavailable(sync_messages.PSN_UNAVAILABLE) from exc
+    except BaseException:
+        psn_rate_limit.record(settings.redis_url, 1)
+        call_guard.end_call(guard)
+        raise
+    kind = {429: call_guard.THROTTLED_KIND}.get(resp.status_code) or (
+        call_guard.SERVER_KIND if resp.status_code >= 500 else None
+    )
+    psn_rate_limit.record(settings.redis_url, 1)  # counts even a failed attempt
+    call_guard.end_call(guard, kind, resp.status_code if kind else None)
+    if resp.status_code == 429:
+        raise PSNThrottled(sync_messages.PSN_THROTTLED)
+    if resp.status_code >= 500:
+        raise PSNUnavailable(sync_messages.PSN_UNAVAILABLE)
+    if resp.status_code == 401:
+        raise PSNAuthenticationError(sync_messages.PSN_SESSION_EXPIRED)
 
     resp.raise_for_status()
     return resp.json()

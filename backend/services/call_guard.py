@@ -330,6 +330,31 @@ def _make_guard(redis_url, budget, auth_statuses, clock, rng) -> _Guard:
     return _Guard(redis_url, budget, auth_statuses, clock, rng)
 
 
+# ── For libraries that send the request themselves ───────────────────────────
+# PSNAWP raises on a slow-down and gives no headers, so the retry loops above do
+# not fit. These three calls give it the same rules: refuse before sending (caps,
+# rests, breaker), count what went out, and feed slow-downs into the same streak.
+
+def begin_call(redis_url: Optional[str], budget: cp.CallBudget) -> _Guard:
+    """Check the rules before a request. Raises `CallBlocked`; otherwise returns the token for `end_call`."""
+    guard = _make_guard(redis_url, budget, (401,), time.time, random.random)
+    guard.before()
+    return guard
+
+
+def end_call(guard: _Guard, failure_kind: Optional[str] = None, status: Optional[int] = None) -> None:
+    """Count a request that went out. A `failure_kind` (THROTTLED_KIND, SERVER_KIND, TIMEOUT_KIND)
+    feeds the streak, rest and breaker; no kind means it succeeded."""
+    guard.sent()
+    if failure_kind is None:
+        guard.succeeded()
+        return
+    try:
+        guard.failed(failure_kind, status, None, guard.attempts)
+    except (cp.CallBlocked, CallFailed):
+        pass  # the rest is stored; the caller still reports the original error
+
+
 def guarded_call(
     redis_url: Optional[str],
     budget: cp.CallBudget,

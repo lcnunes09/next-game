@@ -22,10 +22,12 @@ would silently drop the one guarantee this module exists to provide. The
 account has no fallback if this is ever wrong — the safe failure mode is
 "PSN sync doesn't work right now", not "PSN sync works without a budget".
 """
+import contextvars
 import logging
 import secrets
 import time
 
+from services import call_guard, call_policy
 from services.redis_client import safe_redis_from_url
 
 logger = logging.getLogger(__name__)
@@ -96,6 +98,69 @@ def record(redis_url: str, count: int) -> None:
         client.zadd(_KEY, mapping)
 
 
+#: The allowance of the PSN run in progress. A run starts with `new_run()`.
+_RUN: contextvars.ContextVar = contextvars.ContextVar("psn_call_budget", default=None)
+
+
+def new_run(redis_url: str) -> call_policy.CallBudget:
+    """Start a run's allowance (the per-sync cap counts from here)."""
+    budget = call_policy.CallBudget(redis_url, "psn")
+    _RUN.set(budget)
+    return budget
+
+
+#: Set while a person links an account: that one sign-in check is counted but not refused
+#: by the caps or rests, so a rest after a slow-down never makes linking fail.
+_LINKING: contextvars.ContextVar = contextvars.ContextVar("psn_linking", default=False)
+
+
+class linking:
+    """`with psn_rate_limit.linking():` around the sign-in check of a link."""
+
+    def __enter__(self):
+        self._token = _LINKING.set(True)
+
+    def __exit__(self, *exc):
+        _LINKING.reset(self._token)
+        return False
+
+
+def before_request(redis_url: str, ceiling: int = CEILING):
+    """
+    Every PSN request asks here first: the 15-minute budget, then the shared rules
+    (day and sync caps, rests, breaker). Raises before anything is sent.
+    """
+    if _LINKING.get():
+        return None
+    enforce_budget(redis_url, 1, ceiling=ceiling)
+    budget = _RUN.get() or new_run(redis_url)
+    return call_guard.begin_call(redis_url, budget)
+
+
+def after_request(redis_url: str, guard, exc: BaseException | None = None) -> None:
+    """Count the request in both windows, and feed a slow-down or outage into the shared rest rules."""
+    record(redis_url, 1)  # counts even a failed attempt — it still reached Sony's server
+    if guard is None:  # linking: counted above, not part of the rules' streak
+        call_policy.record_call(redis_url, "psn")
+        return
+    call_guard.end_call(guard, *_failure_of(exc))
+
+
+def _failure_of(exc: BaseException | None):
+    if exc is None:
+        return (None, None)
+    import requests
+    from psnawp_api.core import psnawp_exceptions as px
+
+    if isinstance(exc, px.PSNAWPTooManyRequestsError):
+        return (call_guard.THROTTLED_KIND, 429)
+    if isinstance(exc, px.PSNAWPServerError):
+        return (call_guard.SERVER_KIND, None)
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+        return (call_guard.TIMEOUT_KIND, None)
+    return (None, None)  # a rejected sign-in or a bad answer is not a slow-down
+
+
 def install_hook(redis_url: str, ceiling: int = CEILING) -> None:
     """
     Enforce the budget at the one real chokepoint, not at each call site.
@@ -114,11 +179,14 @@ def install_hook(redis_url: str, ceiling: int = CEILING) -> None:
     original = RequestBuilder.request
 
     def guarded(self, *args, **kwargs):
-        enforce_budget(redis_url, 1, ceiling=ceiling)
+        guard = before_request(redis_url, ceiling)
         try:
-            return original(self, *args, **kwargs)
-        finally:
-            record(redis_url, 1)  # counts even a failed attempt — it still reached Sony's server
+            result = original(self, *args, **kwargs)
+        except BaseException as exc:
+            after_request(redis_url, guard, exc)
+            raise
+        after_request(redis_url, guard)
+        return result
 
     setattr(guarded, _HOOK_MARKER, True)
     RequestBuilder.request = guarded

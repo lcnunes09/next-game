@@ -485,7 +485,8 @@ def run_psn_sync(db, account) -> dict:
     from datetime import datetime, timezone
 
     import platforms
-    from services import psn, psn_sync, sync_state
+    from config import get_settings
+    from services import call_guard, psn, psn_sync, sync_state
 
     if account is None:
         return {"skipped": "no_psn_account_linked"}
@@ -509,6 +510,7 @@ def run_psn_sync(db, account) -> dict:
         result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         account.sync_last_error = None
+        call_guard.finish_sync(get_settings().redis_url, "psn", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.PLAYSTATION)
         kick_details_enrichment()
         return result

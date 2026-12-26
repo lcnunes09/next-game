@@ -273,3 +273,26 @@ class TestStatsCache:
             run_psn_sync(FailingCommit(db), account)
 
         assert cleared == [user.id]
+
+
+def test_a_clean_sync_ends_the_rest_steps_and_a_stopped_one_does_not(db, monkeypatch):
+    from services import psn
+
+    finished = []
+    monkeypatch.setattr("services.call_guard.finish_sync", lambda url, service, ok: finished.append((service, ok)))
+    monkeypatch.setattr("tasks.sync_tasks.record_playtime_snapshot", lambda *a, **k: None)
+    monkeypatch.setattr("tasks.sync_tasks.kick_details_enrichment", lambda *a, **k: None)
+    monkeypatch.setattr("services.psn_sync.import_library", lambda db_, user_, titles: {"imported": 0})
+    user = make_user(db)
+    account = _account(db, user)
+
+    monkeypatch.setattr("services.psn.fetch_library", lambda token: {"titles": []})
+    run_psn_sync(db, account)
+    assert finished == [("psn", True)]
+
+    def stopped(token):
+        raise psn.PSNThrottled("slow")
+
+    monkeypatch.setattr("services.psn.fetch_library", stopped)
+    run_psn_sync(db, account)
+    assert finished == [("psn", True)]

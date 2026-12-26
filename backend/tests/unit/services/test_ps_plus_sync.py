@@ -28,8 +28,9 @@ from tests.conftest import make_game, make_user
 def no_real_rate_limit(monkeypatch):
     """The request-budget math itself is test_psn_rate_limit.py's concern —
     here it just needs to not require a reachable Redis."""
-    monkeypatch.setattr(ps_plus_sync.psn_rate_limit, "enforce_budget", lambda *a, **k: None)
+    monkeypatch.setattr(ps_plus_sync.psn_rate_limit, "before_request", lambda *a, **k: None)
     monkeypatch.setattr(ps_plus_sync.psn_rate_limit, "record", lambda *a, **k: None)
+    monkeypatch.setattr(ps_plus_sync.call_guard, "end_call", lambda *a, **k: None)
 
 
 def _account(user):
@@ -85,11 +86,11 @@ class TestFetchFullCatalog:
         These GraphQL calls are hand-rolled, not psnawp-native — the shared
         rate-limit hook (installed by _make_client) only sees calls that go
         through psnawp's own client methods, so it would silently miss these
-        entirely without explicit enforce_budget/record calls per page.
+        entirely without explicit before_request/record calls per page.
         """
         monkeypatch.setattr(ps_plus_sync, "_make_client", lambda npsso: _fake_client())
         enforce_calls, record_calls = [], []
-        monkeypatch.setattr(ps_plus_sync.psn_rate_limit, "enforce_budget", lambda *a, **k: enforce_calls.append(1))
+        monkeypatch.setattr(ps_plus_sync.psn_rate_limit, "before_request", lambda *a, **k: enforce_calls.append(1))
         monkeypatch.setattr(ps_plus_sync.psn_rate_limit, "record", lambda *a, **k: record_calls.append(1))
 
         respx.get(url__regex=GRAPHQL_URL_RE).mock(
