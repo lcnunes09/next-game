@@ -40,6 +40,8 @@ SYNC_CAP = "sync_cap"
 DAILY_CAP = "daily_cap"
 PAUSED = "paused"
 REDIS_UNAVAILABLE = "redis_unavailable"
+THROTTLED = "throttled"
+BREAKER_OPEN = "breaker_open"
 
 #: Day counts live this long, so old days clean themselves up.
 DAY_COUNT_TTL_SECONDS = 3 * 86_400
@@ -147,6 +149,22 @@ def _cap(setting: str, default: int, ceiling: int) -> int:
     return max(1, int(value))
 
 
+DEFAULT_ATTEMPTS = 3
+MAX_ATTEMPTS_CEILING = 5
+
+
+def max_attempts() -> int:
+    """How many times one call is tried (NG_CALLS_MAX_ATTEMPTS), at most MAX_ATTEMPTS_CEILING."""
+    setting = "NG_CALLS_MAX_ATTEMPTS"
+    value = _read_number(setting)
+    if value is None:
+        return DEFAULT_ATTEMPTS
+    if value > MAX_ATTEMPTS_CEILING:
+        _warn_once(setting, "%s is above its fixed maximum of %d; using the maximum.", MAX_ATTEMPTS_CEILING)
+        return MAX_ATTEMPTS_CEILING
+    return max(1, int(value))
+
+
 def limits_for(service: str) -> Limits:
     spec = _spec_for(service)
     prefix = f"NG_CALLS_{service.upper()}_"
@@ -165,6 +183,7 @@ def check_settings() -> None:
     """Read every limit once, so a value that had to be corrected is logged at startup."""
     for service in SERVICES:
         limits_for(service)
+    max_attempts()
 
 
 # ── Redis state ──────────────────────────────────────────────────────────────
