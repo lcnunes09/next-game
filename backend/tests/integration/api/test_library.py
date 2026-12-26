@@ -1305,6 +1305,36 @@ class TestSyncLibraryBackground:
         assert "rate_limited=1" in summary[0]
         assert "budget_timeouts=0" in summary[0]
 
+    async def test_bg_sync_that_hit_a_call_cap_keeps_playtime_and_says_so(self, db):
+        from unittest.mock import AsyncMock, patch
+        from api.library import _sync_library_bg
+        from services import sync_messages
+
+        profile = {"personaname": "Gamer", "avatarfull": "", "profileurl": ""}
+        games_raw = [
+            {"appid": 570, "name": "Dota 2", "playtime_forever": 120},
+            {"appid": 730, "name": "CS2", "playtime_forever": 30},
+        ]
+
+        async def fake_fetch(steam_id, appid, client=None, stats=None):
+            if appid == 730:
+                stats.stopped = "daily_cap"
+                return None
+            return {"total": 5, "unlocked": 3, "score": 60.0}
+
+        with (
+            patch("api.steam.fetch_player_summary", new=AsyncMock(return_value=profile)),
+            patch("api.steam.fetch_owned_games", new=AsyncMock(return_value=games_raw)),
+            patch("api.steam.fetch_achievements", new=AsyncMock(side_effect=fake_fetch)),
+            patch("api.library._enrich_batch", new=AsyncMock()),
+            patch("api.stats._invalidate"),
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        account = sync_state.steam_account(db, STEAM_ID)
+        assert account.sync_last_error == sync_messages.STEAM_LIMIT_REACHED
+        assert account.last_sync_at is not None
+
     async def test_bg_sync_commits_in_batches_not_once_per_game(self, db):
         """Regression guard: upsert_game/upsert_user_game used to each
         commit per call — ~2 round-trip commits per owned game. A 60-game

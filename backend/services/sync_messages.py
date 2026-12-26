@@ -79,6 +79,15 @@ XBOX_UNAVAILABLE = (
     "The app could not make Xbox calls safely right now. Your sign-in is fine. The next sync will try again."
 )
 
+STEAM_THROTTLED = (
+    "Steam asked the app to slow down, so this sync updated playtime but skipped some achievements. "
+    "The next sync will try again later."
+)
+STEAM_LIMIT_REACHED = (
+    "The app reached its own safety limit for Steam calls, so this sync updated playtime but skipped "
+    "some achievements. The next sync will try again later."
+)
+
 SWITCH_THROTTLED = (
     "Nintendo asked the app to slow down or did not answer properly, so this sync stopped early. Your link is fine. "
     "The next sync will try again later."
@@ -110,5 +119,5 @@ ALL_CLASSIFIED = (
     "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
     "PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_LIMIT_REACHED", "PSN_UNAVAILABLE",
     "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE", "XBOX_THROTTLED", "XBOX_LIMIT_REACHED", "XBOX_UNAVAILABLE",
-    "SWITCH_THROTTLED", "SWITCH_LIMIT_REACHED", "SWITCH_BUDGET_UNAVAILABLE",
+    "STEAM_THROTTLED", "STEAM_LIMIT_REACHED", "SWITCH_THROTTLED", "SWITCH_LIMIT_REACHED", "SWITCH_BUDGET_UNAVAILABLE",
 )

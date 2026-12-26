@@ -584,8 +584,10 @@ async def _sync_library_bg(steam_id: str) -> None:
     from database import SessionLocal
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
-        upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary,
+        upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary, stop_message,
     )
+    from config import get_settings
+    from services import call_guard
 
     started = time.monotonic()
     db = SessionLocal()
@@ -682,7 +684,9 @@ async def _sync_library_bg(steam_id: str) -> None:
 
         account = sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
         account.last_sync_at = datetime.now(timezone.utc)
-        account.sync_last_error = None
+        account.sync_last_error = stop_message(call_stats.stopped)
+        if call_stats.stopped is None:
+            call_guard.finish_sync(get_settings().redis_url, "steam_web", ok=True)
         db.commit()
         log_sync_summary(
             steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats, time.monotonic() - started

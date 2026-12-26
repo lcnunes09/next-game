@@ -191,14 +191,14 @@ class _Guard:
     """The state machine behind both call loops: what to do before an attempt and
     after each answer. It holds no I/O of its own beyond Redis."""
 
-    def __init__(self, redis_url, budget: cp.CallBudget, auth_statuses, clock, rng):
+    def __init__(self, redis_url, budget: cp.CallBudget, auth_statuses, clock, rng, attempts: Optional[int] = None):
         self.url = redis_url
         self.budget = budget
         self.service = budget.service
         self.auth_statuses = tuple(auth_statuses)
         self.clock = clock
         self.rng = rng
-        self.attempts = max_attempts()
+        self.attempts = attempts if attempts is not None else max_attempts()
         self.trial = False
         self.client = _client(redis_url)
 
@@ -318,16 +318,16 @@ class _Guard:
         return until
 
     def _slow_every_process(self, seconds: float) -> None:
-        bucket = f"calls_{self.service}"
-        if bucket in rate_limiter.BUCKETS:
+        bucket = next((b for b in (self.service, f"calls_{self.service}") if b in rate_limiter.BUCKETS), None)
+        if bucket is not None:
             try:
                 rate_limiter.penalize(self.url, bucket, seconds)
             except redis.RedisError:
                 logger.warning("%s: could not slow the other processes down", self.service)
 
 
-def _make_guard(redis_url, budget, auth_statuses, clock, rng) -> _Guard:
-    return _Guard(redis_url, budget, auth_statuses, clock, rng)
+def _make_guard(redis_url, budget, auth_statuses, clock, rng, attempts: Optional[int] = None) -> _Guard:
+    return _Guard(redis_url, budget, auth_statuses, clock, rng, attempts)
 
 
 # ── For libraries that send the request themselves ───────────────────────────
@@ -407,9 +407,17 @@ async def guarded_call_async(
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     rng: Callable[[], float] = random.random,
+    pace: Optional[Callable[[], Awaitable[None]]] = None,
+    attempts: Optional[int] = None,
 ):
-    """The same as `guarded_call` for an `async` request function."""
-    guard = _make_guard(redis_url, budget, auth_statuses, clock, rng)
+    """The same as `guarded_call` for an `async` request function.
+
+    `pace` is awaited before every attempt for a service that keeps its own bucket;
+    what it raises (for example a timeout waiting for a token) is not caught here, so
+    the caller sees that no request was sent. `attempts` overrides the setting for
+    one call, for example 1 where a person is waiting.
+    """
+    guard = _make_guard(redis_url, budget, auth_statuses, clock, rng, attempts)
     transient = (TimeoutError, ConnectionError) + tuple(retry_on)
     attempt = 0
     while True:
@@ -420,6 +428,8 @@ async def guarded_call_async(
                 await asyncio.to_thread(cp.wait_for_gap, redis_url, budget.service)
             except rate_limiter.RateLimitTimeout:
                 raise cp.CallBlocked(budget.service, cp.THROTTLED) from None
+        if pace is not None:
+            await pace()
         try:
             response = await request()
         except transient:

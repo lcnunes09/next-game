@@ -37,6 +37,13 @@ from api.steam import (
 STEAM_ID = "76561198000000001"
 
 
+@pytest.fixture(autouse=True)
+def _no_real_retry_wait():
+    """A retry waits for its backoff or the stated time; nothing here waits for real."""
+    with patch("api.steam._sleep", new=AsyncMock()):
+        yield
+
+
 # ── upsert_user ───────────────────────────────────────────────────────────────
 
 class TestUpsertUser:
@@ -543,60 +550,73 @@ class TestSteamWebRateBudget:
         respx.get(ACH_URL).mock(side_effect=[httpx.Response(429), ACH_OK])
         with (
             patch("api.steam.acquire_async", new=AsyncMock()) as acquire,
-            patch("api.steam.penalize"),
+            patch("api.steam._sleep", new=AsyncMock()),
         ):
             result = await fetch_achievements(STEAM_ID, 570)
         assert result is not None
         assert acquire.await_count == 2
 
     @respx.mock
-    async def test_a_429_penalizes_the_shared_bucket_for_its_retry_after(self):
+    async def test_a_429_waits_for_its_retry_after_before_trying_again(self):
         respx.get(ACH_URL).mock(side_effect=[
             httpx.Response(429, headers={"Retry-After": "7"}), ACH_OK,
         ])
         with (
             patch("api.steam.acquire_async", new=AsyncMock()),
-            patch("api.steam.penalize") as penalize,
-            patch("api.steam.asyncio.sleep", new=AsyncMock()) as local_sleep,
+            patch("api.steam._sleep", new=AsyncMock()) as sleep,
         ):
-            await fetch_achievements(STEAM_ID, 570)
-        penalize.assert_called_once()
-        assert penalize.call_args.args[1:] == ("steam_web", 7.0)
-        local_sleep.assert_not_awaited()
+            assert await fetch_achievements(STEAM_ID, 570) is not None
+        sleep.assert_awaited_once_with(7.0)
 
     @respx.mock
-    async def test_a_429_without_retry_after_backs_off_exponentially(self):
-        respx.get(ACH_URL).mock(side_effect=[httpx.Response(429), httpx.Response(429), ACH_OK])
+    async def test_a_429_without_retry_after_backs_off_with_jitter(self):
+        respx.get(ACH_URL).mock(side_effect=[httpx.Response(429), ACH_OK])
         with (
             patch("api.steam.acquire_async", new=AsyncMock()),
-            patch("api.steam.penalize") as penalize,
+            patch("api.steam._sleep", new=AsyncMock()) as sleep,
         ):
             await fetch_achievements(STEAM_ID, 570)
-        assert [c.args[2] for c in penalize.call_args_list] == [0.6, 1.2]
+        (wait,) = [c.args[0] for c in sleep.await_args_list]
+        assert 0 <= wait <= 2.0
 
     @respx.mock
-    async def test_an_http_date_retry_after_falls_back_to_exponential(self):
+    async def test_a_retry_after_in_the_past_still_waits_a_second(self):
         respx.get(ACH_URL).mock(side_effect=[
-            httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}), ACH_OK,
+            httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}), ACH_OK,
         ])
         with (
             patch("api.steam.acquire_async", new=AsyncMock()),
-            patch("api.steam.penalize") as penalize,
+            patch("api.steam._sleep", new=AsyncMock()) as sleep,
         ):
             await fetch_achievements(STEAM_ID, 570)
-        assert penalize.call_args.args[2] == 0.6
+        sleep.assert_awaited_once_with(1.0)
 
     @respx.mock
-    async def test_retry_after_is_capped(self):
-        respx.get(ACH_URL).mock(side_effect=[
-            httpx.Response(429, headers={"Retry-After": "3600"}), ACH_OK,
+    async def test_a_very_long_retry_after_rests_the_service_instead_of_waiting(self):
+        route = respx.get(ACH_URL).mock(side_effect=[
+            httpx.Response(429, headers={"Retry-After": "7200"}), ACH_OK,
         ])
+        stats = SteamCallStats()
         with (
             patch("api.steam.acquire_async", new=AsyncMock()),
-            patch("api.steam.penalize") as penalize,
+            patch("api.steam._sleep", new=AsyncMock()) as sleep,
         ):
-            await fetch_achievements(STEAM_ID, 570)
-        assert penalize.call_args.args[2] == 60.0
+            result = await fetch_achievements(STEAM_ID, 570, stats=stats)
+        assert result is None
+        assert route.call_count == 1
+        sleep.assert_not_awaited()
+        assert stats.stopped == "paused"
+
+    @respx.mock
+    async def test_a_person_waiting_gets_one_attempt_not_a_long_retry(self):
+        route = respx.get(SCHEMA_URL).mock(return_value=httpx.Response(429, headers={"Retry-After": "5"}))
+        with (
+            patch("api.steam.acquire_async", new=AsyncMock()),
+            patch("api.steam._sleep", new=AsyncMock()) as sleep,
+        ):
+            assert await fetch_achievement_schema(570) is None
+        assert route.call_count == 1
+        sleep.assert_not_awaited()
 
     @respx.mock
     async def test_an_exhausted_budget_returns_none_without_calling_steam(self):
@@ -614,7 +634,7 @@ class TestSteamWebRateBudget:
         stats = SteamCallStats()
         with (
             patch("api.steam.acquire_async", new=AsyncMock()),
-            patch("api.steam.penalize"),
+            patch("api.steam._sleep", new=AsyncMock()),
         ):
             await fetch_achievements(STEAM_ID, 570, stats=stats)
             await fetch_achievements(STEAM_ID, 730, stats=stats)
@@ -805,13 +825,79 @@ class TestEarnableTotals:
     @respx.mock
     async def test_a_failed_live_list_is_asked_again_next_time(self):
         respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(1, 2)))
+        # A server error is retried (three attempts) before the call counts as failed.
         live = respx.get(LIVE_URL).mock(side_effect=[
-            httpx.Response(500),
-            httpx.Response(200, json=_live_json([])),
+            httpx.Response(500), httpx.Response(500), httpx.Response(500),
             httpx.Response(200, json=_live_json(["A0", "L0"])),
         ])
-        first = await fetch_achievements(STEAM_ID, 570)
-        second = await fetch_achievements(STEAM_ID, 570)
-        third = await fetch_achievements(STEAM_ID, 570)
-        assert live.call_count == 3
-        assert (first["total"], second["total"], third["total"]) == (3, 3, 2)
+        with patch("api.steam._sleep", new=AsyncMock()):
+            first = await fetch_achievements(STEAM_ID, 570)
+            second = await fetch_achievements(STEAM_ID, 570)
+            third = await fetch_achievements(STEAM_ID, 570)
+        assert live.call_count == 4
+        assert (first["total"], second["total"], third["total"]) == (3, 2, 2)
+
+
+
+# ── The shared caps ──────────────────────────────────────────────────────────
+
+class TestSteamCaps:
+    """The per-sync and per-day caps stop Steam calls and leave the rest of the sync running."""
+
+    @pytest.fixture(autouse=True)
+    def _redis(self, monkeypatch):
+        pytest.importorskip("lupa")
+        import fakeredis
+        from services import call_guard, call_policy, rate_limiter
+
+        client = fakeredis.FakeStrictRedis(server=fakeredis.FakeServer())
+        wire = lambda url: client if url else None  # noqa: E731
+        for module in (call_policy, call_guard, rate_limiter):
+            monkeypatch.setattr(module, "safe_redis_from_url", wire)
+        monkeypatch.setattr("api.steam.settings.redis_url", "redis://fake", raising=False)
+        call_policy._warned.clear()
+        for field in ("SYNC_CAP", "DAY_CAP"):
+            monkeypatch.delenv(f"NG_CALLS_STEAM_WEB_{field}", raising=False)
+
+    @respx.mock
+    async def test_the_sync_cap_stops_calls_and_is_recorded(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_STEAM_WEB_SYNC_CAP", "2")
+        route = respx.get(ACH_URL).mock(return_value=ACH_OK)
+        stats = SteamCallStats()
+        with patch("api.steam.acquire_async", new=AsyncMock()):
+            results = [await fetch_achievements(STEAM_ID, appid, stats=stats) for appid in (1, 2, 3, 4)]
+        assert [r is not None for r in results] == [True, True, False, False]
+        assert route.call_count == 2
+        assert stats.stopped == "sync_cap"
+
+    @respx.mock
+    async def test_the_day_cap_stops_calls_across_syncs(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_STEAM_WEB_DAY_CAP", "3")
+        route = respx.get(ACH_URL).mock(return_value=ACH_OK)
+        with patch("api.steam.acquire_async", new=AsyncMock()):
+            first = SteamCallStats()
+            for appid in (1, 2):
+                await fetch_achievements(STEAM_ID, appid, stats=first)
+            second = SteamCallStats()
+            results = [await fetch_achievements(STEAM_ID, appid, stats=second) for appid in (3, 4)]
+        assert [r is not None for r in results] == [True, False]
+        assert second.stopped == "daily_cap"
+        assert route.call_count == 3
+
+    def test_a_stop_says_so_in_plain_words_and_is_not_a_profile_problem(self):
+        from api.steam import stop_message
+        from services import sync_messages
+
+        assert stop_message(None) is None
+        assert stop_message("daily_cap") == sync_messages.STEAM_LIMIT_REACHED
+        assert stop_message("sync_cap") == sync_messages.STEAM_LIMIT_REACHED
+        assert stop_message("paused") == sync_messages.STEAM_THROTTLED
+        assert sync_messages.STEAM_THROTTLED not in sync_messages.TOKEN_EXPIRED_MESSAGES
+
+    @respx.mock
+    async def test_a_403_is_an_answer_not_a_sign_in_failure(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(403))
+        stats = SteamCallStats()
+        with patch("api.steam.acquire_async", new=AsyncMock()):
+            assert await fetch_achievements(STEAM_ID, 570, stats=stats) is None
+        assert stats.stopped is None

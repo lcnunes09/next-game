@@ -28,6 +28,10 @@ REAL_MESSAGES = [
      "be updated yet. Your sign-in is fine. The next sync will carry on where this one stopped.", "sync_failed"),
     ("The app could not make Xbox calls safely right now. Your sign-in is fine. The next sync will try again.",
      "sync_failed"),
+    ("Steam asked the app to slow down, so this sync updated playtime but skipped some achievements. "
+     "The next sync will try again later.", "sync_failed"),
+    ("The app reached its own safety limit for Steam calls, so this sync updated playtime but skipped "
+     "some achievements. The next sync will try again later.", "sync_failed"),
     ("Nintendo asked the app to slow down or did not answer properly, so this sync stopped early. Your link is fine. "
      "The next sync will try again later.", "sync_failed"),
     ("The app reached its own safety limit for Nintendo calls, so this sync stopped before anything "
