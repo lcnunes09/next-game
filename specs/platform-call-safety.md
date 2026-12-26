@@ -253,6 +253,14 @@ resume order from "Resuming a capped run".
 throttles end the sync as `throttled`; a capped run ends `partial` with data
 kept, the next run continues, and every title is eventually covered; no silent
 drops.
+**Built** (spike result: `Session.request` is the single request path; it returns
+the raw response and neither raises nor retries on 429): the guard is attached to
+the one client (`xbox.guard_session`), not patched into the library. Capped,
+rested or throttled runs import every listed title, record only titles read in
+full in `platform_fetch_log` (migration 0080), and store a message outside
+`TOKEN_EXPIRED_MESSAGES`. Server errors and slow-downs show as "unavailable"
+or "throttled"; only a rejected sign-in reads as expired. No Celery time limit
+is configured, so a 15-minute run is not cut short.
 
 ### Phase 4a — PlayStation onto the shared policy
 Move the caps to the shared counter, keep
@@ -310,4 +318,5 @@ Each has a recommendation in plain words.
 |---|---|---|
 | 2026-12-25 | Initial draft | Claude |
 | 2026-12-26 | Phase 1b: a rest after repeated slow-downs lasts the longer of its step and the wait the service just stated (never over a day), the safer reading of "ends sooner"; a stated wait is never shorter than 1 s | Claude |
+| 2026-12-26 | Phase 3: Xbox on the shared rules, fetch log table and resume order built | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |

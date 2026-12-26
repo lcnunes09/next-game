@@ -61,6 +61,20 @@ TOKEN_UNREADABLE = (
     "key changed. Link the account again."
 )
 
+# Xbox stops that are not a rejected sign-in. Kept out of TOKEN_EXPIRED_MESSAGES so
+# the daily sync keeps running (specs/platform-call-safety.md).
+XBOX_THROTTLED = (
+    "Xbox asked the app to slow down, so this sync read only part of the library. Your sign-in is fine. "
+    "The next sync will carry on where this one stopped."
+)
+XBOX_LIMIT_REACHED = (
+    "The app reached its own safety limit for Xbox calls, so this sync read only part of the library. "
+    "Your sign-in is fine. The next sync will carry on where this one stopped."
+)
+XBOX_UNAVAILABLE = (
+    "The app could not make Xbox calls safely right now. Your sign-in is fine. The next sync will try again."
+)
+
 SWITCH_LINK_STOPPED = (
     "This Nintendo Switch link has stopped working — link it again "
     "from Settings."
@@ -78,5 +92,5 @@ ALL_CLASSIFIED = (
     "STEAM_PROFILE_PRIVATE", "STEAM_PROFILE_NOT_FOUND", "XBOX_AUTH_EXPIRED", "PSN_SESSION_EXPIRED",
     "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
     "PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_UNAVAILABLE",
-    "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE",
+    "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE", "XBOX_THROTTLED", "XBOX_LIMIT_REACHED", "XBOX_UNAVAILABLE",
 )
