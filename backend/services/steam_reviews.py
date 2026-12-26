@@ -116,7 +116,7 @@ async def fetch_reviews(
                     break
 
             new_cursor = body.get("cursor") or data.get("cursor")
-            if not new_cursor or new_cursor == cursor or not body.get("query_summary", {}).get("num_reviews", 1):
+            if not new_cursor or new_cursor == cursor or not (body.get("query_summary") or {}).get("num_reviews", 1):
                 break
             cursor = new_cursor
 

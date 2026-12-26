@@ -51,3 +51,19 @@ def test_repeated_failures_stop_the_batch_early(db):
 
     _run(db, boom)
     assert len(calls) == 3  # gives up after three in a row, does not hammer Steam
+
+
+def test_isolated_failures_after_a_success_do_not_stop_the_batch(db):
+    user = make_user(db)
+    for appid in range(1, 8):
+        make_user_game(db, user, make_game(db, steam_appid=appid, name=f"G{appid}"), playtime_minutes=60)
+    calls = []
+
+    def flaky(appid, **k):
+        calls.append(appid)
+        if len(calls) == 1:
+            return []  # one clean reply first
+        raise SteamReviewsError("this game fails")
+
+    _run(db, flaky)
+    assert len(calls) == 7  # all games tried, none starved

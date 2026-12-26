@@ -1313,10 +1313,12 @@ def run_review_enrichment(db) -> dict:
     games = games_needing_reviews(db, REVIEW_ENRICH_BATCH)
     enriched = 0
     failure_streak = 0
+    any_success = False
     for game in games:
         try:
             reviews = run_async(fetch_reviews(game.steam_appid, num=REVIEWS_PER_GAME_TARGET))
             failure_streak = 0
+            any_success = True
             if reviews:
                 saved = _save_reviews(db, game.steam_appid, game.name, reviews, "expanded", game)
                 enriched += saved
@@ -1343,10 +1345,14 @@ def run_review_enrichment(db) -> dict:
             # A failed call is not "no reviews": leave the game unmarked.
             failure_streak += 1
             logger.warning("Review enrichment: Steam call failed for appid %s: %s", game.steam_appid, exc)
-            if failure_streak >= REVIEW_FAILURE_STREAK_LIMIT:
+            # Stop only if nothing has worked yet this batch (endpoint down).
+            # After a success, a few persistently failing games must not
+            # starve the games queued behind them.
+            if failure_streak >= REVIEW_FAILURE_STREAK_LIMIT and not any_success:
                 logger.warning("Review enrichment stopping early — %d Steam failures in a row", failure_streak)
                 break
         except Exception:
+            logger.exception("Review enrichment failed for appid %s", game.steam_appid)
             db.rollback()
     if enriched > 0:
         import threading
