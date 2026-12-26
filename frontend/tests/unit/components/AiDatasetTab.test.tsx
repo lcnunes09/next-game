@@ -120,6 +120,13 @@ describe("AiDatasetTab — Catalog Enrichment", () => {
     expect(screen.queryByRole("button", { name: "Check New Games" })).not.toBeInTheDocument()
   })
 
+  it("names the two refresh buttons so a screen reader can find them", async () => {
+    render(<AiDatasetTab session={{ steamId: "1", name: "Test", avatar: "" }} />)
+
+    expect(await screen.findByRole("button", { name: "Refresh model status" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "Refresh dataset statistics" })).toBeInTheDocument()
+  })
+
   describe("poll cadence", () => {
     // This section is the one poller in the file that deliberately keeps
     // polling while idle (an hourly cron can start a run with no user

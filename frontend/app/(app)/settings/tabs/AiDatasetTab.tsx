@@ -127,7 +127,7 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
             aria-label="HLTB coverage"
           />
           {hltbStatus?.last_checked_at && (
-            <p className="text-xs text-text-muted/70 mt-1">
+            <p className="text-xs text-text-muted mt-1">
               Last checked {formatLocalDate(hltbStatus.last_checked_at)}.
             </p>
           )}
@@ -161,7 +161,7 @@ function CatalogEnrichmentSection({ datasetStats }: { datasetStats: DatasetStats
                 : "Nothing to retry — every game has matched or been asked recently."
               : "Loading…"}
           </p>
-          <p className="text-xs text-text-muted/70 mt-0.5">
+          <p className="text-xs text-text-muted mt-0.5">
             Manual only — nothing retries these on a schedule.
           </p>
           {recheckStatus && recheckStatus.igdb_no_match > 0 && (
@@ -408,7 +408,7 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
                 <p className="text-xs text-warning-400/80 mt-1">{modelStatus.note}</p>
               )}
             </div>
-            <Button variant="outline" size="sm" onClick={() => getModelStatus().then(setModelStatus)}>
+            <Button variant="outline" size="sm" aria-label="Refresh model status" onClick={() => getModelStatus().then(setModelStatus)}>
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -427,6 +427,7 @@ export function AiDatasetTab({ session }: { session: Session | null }) {
           <Button 
             variant="ghost" 
             size="sm" 
+            aria-label="Refresh dataset statistics"
             onClick={async () => {
               const freshStats = await getDatasetStats()
               setDatasetStats(freshStats)

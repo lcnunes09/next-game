@@ -211,3 +211,26 @@ async def test_play_days_use_the_zone_the_owner_saved(client: AsyncClient, db):
     await client.put("/api/users/time-zone", json={"time_zone": "America/Sao_Paulo"})
     after = weekdays((await client.get("/api/wrap-up", params={"year": YEAR})).json())
     assert after[0] == 0 and after[6] == 35
+
+
+async def test_finished_counts_hand_marks_and_full_achievements_but_not_bare_played(client: AsyncClient, db):
+    # specs/year-wrap-up-truthful-data.md, Phase 3: Played needs the owner's mark or every achievement earned.
+    user = make_user(db)
+    rows = []
+    for i in range(1, 7):
+        ug, _ = _played_game(db, user, f"Auto {i}", i)
+        ug.status = "played"
+        rows.append(ug)
+    db.commit()
+    data = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}["player_type"]["data"]
+    assert "finisher" not in {t["key"] for t in [data["type"], *data["also"]]}
+
+    for ug in rows[:3]:
+        ug.status_locked = True
+    for ug in rows[3:]:
+        ug.achievement_count, ug.achievement_unlocked = 10, 10
+    db.commit()
+    data = {c["id"]: c for c in (await client.get("/api/wrap-up")).json()["cards"]}["player_type"]["data"]
+    assert data["finished"] == {"by_hand": 3, "by_achievements": 3}
+    finisher = next(t for t in [data["type"], *data["also"]] if t["key"] == "finisher")
+    assert "6 games finished (3 marked by you, 3 with all achievements earned)" in finisher["why"]

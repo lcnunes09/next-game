@@ -81,6 +81,8 @@ class GameRow:
     steam_tags: list[str] = field(default_factory=list)
     release_year: Optional[int] = None
     status: str = "backlog"
+    #: True only when the owner set the status by hand; sync-set statuses stay False.
+    status_locked: bool = False
     personal_rating: Optional[int] = None
     completed_at: Optional[datetime] = None
     achievement_count: int = 0
@@ -398,7 +400,7 @@ def _total_hours(
             data.update(_months(growth, shown, unplaced, log_since))
             note += (
                 f" Months with a bar are counted from the play log and weekly checks and are at least what you played;"
-                " the first month may be partial, months follow your time zone ({zone}), and months without a bar are not counted."
+                f" the first month may be partial, months follow your time zone ({zone}), and months without a bar are not counted."
             )
         return _card("total_hours", "needs_data", note, data)
     return _card(
@@ -750,8 +752,20 @@ def _player_type(
         return _card("player_type", "no_data", "No games played this year yet.")
 
     count = len(played)
-    finished = sum(1 for p in played if p.row.status == "played")
-    abandoned = sum(1 for p in played if p.row.status == "abandoned")
+    # Finished = marked by hand, or set to Played by the app because every achievement was earned.
+    # A Played status without that evidence (an unlocked row with missing achievement totals) is not
+    # counted. The two counts stay apart so the reason can say which is which
+    # (specs/year-wrap-up-truthful-data.md, Phase 3).
+    def all_earned(p: _Played) -> bool:
+        return p.row.achievement_count > 0 and p.row.achievement_unlocked >= p.row.achievement_count
+
+    finished_by_hand = sum(1 for p in played if p.row.status == "played" and p.row.status_locked)
+    finished_by_achievements = sum(
+        1 for p in played if p.row.status == "played" and not p.row.status_locked and all_earned(p)
+    )
+    finished = finished_by_hand + finished_by_achievements
+    # Dropped is only ever set by hand.
+    abandoned = sum(1 for p in played if p.row.status == "abandoned" and p.row.status_locked)
     with_year = [p for p in played if p.row.release_year]
     new_games = sum(1 for p in with_year if p.row.release_year >= year)
     pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
@@ -771,11 +785,12 @@ def _player_type(
     enough_days = len(weekdays) >= MIN_RHYTHM_DAYS
 
     # Checked in this order; the first that qualifies is the type, the rest are runner-ups.
-    # finished and dropped are statuses the owner set by hand, so the text says "marked".
+    # Finished is hand-marked or all achievements earned (the text splits the two); dropped is hand-marked only.
     checks = [
         ("completionist", completed_count >= 3, f"{completed_count} games at 100%"),
         ("finisher", finished >= FINISHER_MIN_GAMES and finished / count >= FINISHER_SHARE,
-         f"you marked {finished} games finished, {pct(finished / count)} of games played"),
+         f"{finished} games finished ({finished_by_hand} marked by you, {finished_by_achievements} with all achievements earned), "
+         f"{pct(finished / count)} of games played"),
         ("deep_diver", total_hours > 0 and (top1 >= 0.20 or top3 >= 0.55),
          f"your top game took {pct(top1)} of the hours counted this year and the top three {pct(top3)}"),
         ("explorer", count >= EXPLORER_MIN_GAMES, f"{count} games played this year"),
@@ -800,8 +815,9 @@ def _player_type(
     return _card(
         "player_type", "partial",
         "Rule-based on the counts and dates above. A type shows only when its data exists; "
-        "finished and dropped are the statuses you set yourself.",
-        {"type": matched[0], "also": matched[1:3]},
+        "Finished means marked by you or every achievement earned; dropped is only what you marked.",
+        {"type": matched[0], "also": matched[1:3],
+         "finished": {"by_hand": finished_by_hand, "by_achievements": finished_by_achievements}},
     )
 
 
@@ -953,6 +969,7 @@ def load_rows(db: Session, user: User, year: int) -> tuple[list[GameRow], list[E
             steam_tags=list(ug.game.steam_tags or []),
             release_year=ug.game.release_year,
             status=ug.status or "backlog",
+            status_locked=bool(ug.status_locked),
             personal_rating=ug.personal_rating,
             completed_at=ug.completed_at,
             achievement_count=ug.achievement_count or 0,
