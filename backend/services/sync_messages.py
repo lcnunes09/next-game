@@ -80,7 +80,7 @@ XBOX_UNAVAILABLE = (
 )
 
 SWITCH_THROTTLED = (
-    "Nintendo asked the app to slow down, so this sync stopped early. Your link is fine. "
+    "Nintendo asked the app to slow down or did not answer properly, so this sync stopped early. Your link is fine. "
     "The next sync will try again later."
 )
 SWITCH_LIMIT_REACHED = (

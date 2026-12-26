@@ -641,6 +641,7 @@ def run_switch_sync(db, account) -> dict:
     try:
         snapshot = nintendo.fetch_library(account.oauth_token, account.platform_user_id)
         if snapshot["device_count"] == 0:
+            call_guard.finish_sync(get_settings().redis_url, "nintendo", ok=True)  # Nintendo answered fine
             account.sync_last_error = (
                 "No paired Nintendo Switch console found. Pair your console to "
                 "this Nintendo Account first, using the official Nintendo "

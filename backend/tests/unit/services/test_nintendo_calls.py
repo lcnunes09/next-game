@@ -144,3 +144,36 @@ def test_a_stopped_sync_is_recorded_as_a_stop_by_the_task(db):
     assert run_switch_sync(db, account) == {"error": "request_rejected"}
     assert account.sync_last_error == sync_messages.SWITCH_THROTTLED
     assert account.sync_last_error not in sync_messages.TOKEN_EXPIRED_MESSAGES
+
+
+@respx.mock
+def test_a_gap_wait_that_runs_out_is_a_slow_down_message_not_a_raw_one(monkeypatch):
+    from services.rate_limiter import RateLimitTimeout
+
+    def too_slow(*a, **k):
+        raise RateLimitTimeout("calls_nintendo")
+
+    monkeypatch.setattr(cp, "wait_for_gap", too_slow)
+    mint_ok()
+    with pytest.raises(nintendo.NintendoRequestRejectedError) as stop:
+        nintendo.fetch_library("session", "na")
+    assert str(stop.value) == sync_messages.SWITCH_THROTTLED
+
+
+@respx.mock
+def test_a_sync_with_no_console_still_ends_the_rest_steps(db, monkeypatch):
+    import platforms
+    from models import PlatformAccount
+    from tests.conftest import make_user
+
+    ended = []
+    monkeypatch.setattr("services.call_guard.finish_sync", lambda url, service, ok: ended.append((service, ok)))
+    user = make_user(db)
+    account = PlatformAccount(user_id=user.id, platform=platforms.SWITCH, platform_user_id="n", oauth_token="tok")
+    db.add(account)
+    db.commit()
+    mint_ok()
+    respx.get(DEVICES).mock(return_value=httpx.Response(200, json={"ownedDevices": []}))
+
+    assert run_switch_sync(db, account) == {"error": "no_paired_device"}
+    assert ended == [("nintendo", True)]

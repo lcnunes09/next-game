@@ -294,7 +294,8 @@ imported (the daily summaries are summed per title, so a half-read set would
 under-count) instead of `partial`; linking is counted but not paced or refused by the
 caps (three calls, once, started by a person), and a link that would sit behind a sync
 no longer waits for it. The history diagnostic is counted too and reports "not reached"
-when held back.
+when held back, and says "unknown" (not "no play data") whenever any ask got no answer.
+Link requests are counted but do not feed the slow-down streak, and a link can go out during a rest.
 
 ### Phase 4c — Steam
 Move the existing 429 handling onto `guarded_call`. **Tests**: existing Steam

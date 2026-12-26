@@ -353,7 +353,8 @@ def _call(*, timeout: float, linking: bool = False):
         try:
             call_policy.wait_for_gap(redis_url, "nintendo", timeout=timeout)
         except RateLimitTimeout:
-            raise  # nothing was sent, so nothing is counted
+            # Nothing was sent, so nothing is counted; the wait for the gap ran out.
+            raise NintendoRequestRejectedError(sync_messages.SWITCH_THROTTLED) from None
     seen = _Seen()
     try:
         yield seen
