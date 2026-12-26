@@ -40,7 +40,7 @@ from typing import Optional
 
 import platforms
 from config import get_settings
-from services import psn_rate_limit, sync_messages
+from services import call_policy, psn_rate_limit, sync_messages
 from services.igdb_match import normalise
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,12 @@ def _classify_fetch_error(
         return PSNBudgetStopped(sync_messages.PSN_BUDGET_STOPPED)
     if isinstance(exc, psn_rate_limit.PSNRateLimitUnavailable):
         return PSNBudgetStopped(sync_messages.PSN_BUDGET_UNAVAILABLE)
+    if isinstance(exc, call_policy.CallBlocked):
+        if exc.reason in (call_policy.SYNC_CAP, call_policy.DAILY_CAP):
+            return PSNBudgetStopped(sync_messages.PSN_LIMIT_REACHED)
+        if exc.reason == call_policy.REDIS_UNAVAILABLE:
+            return PSNBudgetStopped(sync_messages.PSN_BUDGET_UNAVAILABLE)
+        return PSNThrottled(sync_messages.PSN_THROTTLED)
     if isinstance(exc, px.PSNAWPTooManyRequestsError):
         return PSNThrottled(sync_messages.PSN_THROTTLED)
     if isinstance(exc, (px.PSNAWPServerError, requests.ConnectionError, requests.Timeout)):
@@ -153,6 +159,7 @@ def _make_client(npsso: str):
     """Every real network call goes through here, so the rate-limit hook is
     guaranteed installed before any client can make one."""
     psn_rate_limit.install_hook(settings.redis_url)
+    psn_rate_limit.new_run(settings.redis_url)
     from psnawp_api import PSNAWP
 
     return PSNAWP(npsso)

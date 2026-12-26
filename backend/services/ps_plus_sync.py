@@ -35,7 +35,7 @@ import platforms
 import subscriptions
 from config import get_settings
 from models import GamePlatformRef, PlatformAccount
-from services import psn_rate_limit, sync_messages
+from services import call_guard, psn_rate_limit, sync_messages
 from services.psn import PSNAuthenticationError, _classify_fetch_error, _make_client
 from services.subscription_matching import build_normalised_index, find_or_create_game, sweep_stale_entries, upsert_entry
 
@@ -80,15 +80,21 @@ def _fetch_page(access_token: str, start: int) -> dict:
         "extensions": json.dumps(extensions),
     })
 
-    psn_rate_limit.enforce_budget(settings.redis_url, 1)
+    guard = psn_rate_limit.before_request(settings.redis_url)
     try:
         with httpx.Client(timeout=20) as client:
             resp = client.get(
                 f"{API_URL}?{query}",
                 headers={"Authorization": f"Bearer {access_token}", "content-type": "application/json"},
             )
-    finally:
-        psn_rate_limit.record(settings.redis_url, 1)  # counts even a failed attempt
+    except BaseException:
+        psn_rate_limit.after_request(settings.redis_url, guard)
+        raise
+    kind = {429: call_guard.THROTTLED_KIND}.get(resp.status_code) or (
+        call_guard.SERVER_KIND if resp.status_code >= 500 else None
+    )
+    psn_rate_limit.record(settings.redis_url, 1)  # counts even a failed attempt
+    call_guard.end_call(guard, kind, resp.status_code if kind else None)
 
     resp.raise_for_status()
     return resp.json()

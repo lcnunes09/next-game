@@ -267,6 +267,14 @@ makes linking fail.
 ### Phase 4a — PlayStation onto the shared policy
 Move the caps to the shared counter, keep
 the 15-minute budget. **Tests**: one counter only; cap gives `partial`.
+**Built**: every PSN request (library, trophies, catalogue pages) asks
+`psn_rate_limit.before_request` first (15-minute budget, then day cap, sync cap,
+rest and breaker) and is counted once in each window. Slow-downs and outages feed
+the same streak and rest steps as Xbox. Difference from the plan: PSN's two lists
+(played titles and trophy titles) are matched by name, so a half-read pair would
+leave games without trophies; a stop therefore ends the sync with nothing imported
+(`budget_stopped` or `throttled`) instead of `partial`, and the next run starts again.
+A typical library needs far fewer requests than the 60-per-sync default.
 
 ### Phase 4b — Nintendo
 Move to the shared policy and to fail closed. The `nintendo_moon` bucket keeps capacity 2 only if a test shows two calls in a row stay within the 9 s average; otherwise it moves to capacity 1. **Tests**: Redis down refuses calls
@@ -321,4 +329,5 @@ Each has a recommendation in plain words.
 | 2026-12-25 | Initial draft | Claude |
 | 2026-12-26 | Phase 1b: a rest after repeated slow-downs lasts the longer of its step and the wait the service just stated (never over a day), the safer reading of "ends sooner"; a stated wait is never shorter than 1 s | Claude |
 | 2026-12-26 | Phase 3: Xbox on the shared rules, fetch log table and resume order built | Claude |
+| 2026-12-26 | Phase 4a: PSN on the shared rules; a stop ends the sync with nothing imported rather than partial | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |

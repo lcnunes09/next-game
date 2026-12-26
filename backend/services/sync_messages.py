@@ -52,6 +52,10 @@ PSN_BUDGET_UNAVAILABLE = (
     "The app could not check its PlayStation safety limit, so it did not call PlayStation. "
     "Your sign-in is fine. Try again shortly."
 )
+PSN_LIMIT_REACHED = (
+    "The app reached its own safety limit for PlayStation calls, so this sync did not run. "
+    "Your sign-in is fine. The next sync will try again later."
+)
 PSN_UNAVAILABLE = "PlayStation did not answer properly. Your sign-in is fine. The next sync will try again."
 
 # The saved sign-in exists but cannot be read: the token encryption key was lost
@@ -91,6 +95,6 @@ TOKEN_EXPIRED_MESSAGES = frozenset({
 ALL_CLASSIFIED = (
     "STEAM_PROFILE_PRIVATE", "STEAM_PROFILE_NOT_FOUND", "XBOX_AUTH_EXPIRED", "PSN_SESSION_EXPIRED",
     "PSN_CODE_REJECTED", "PSN_CODE_STOPPED", "PSN_AUTH_MISSING", "SWITCH_LINK_STOPPED",
-    "PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_UNAVAILABLE",
+    "PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_LIMIT_REACHED", "PSN_UNAVAILABLE",
     "SWITCH_LINK_EXPIRED", "TOKEN_UNREADABLE", "XBOX_THROTTLED", "XBOX_LIMIT_REACHED", "XBOX_UNAVAILABLE",
 )
