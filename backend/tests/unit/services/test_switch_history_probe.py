@@ -17,6 +17,9 @@ from tests.conftest import make_user
 TODAY = date(2026, 12, 24)
 
 
+pytestmark = pytest.mark.usefixtures("open_nintendo_calls")
+
+
 def _day(day: str, *games: tuple[str, str, int]) -> dict:
     return {
         "date": day,
@@ -279,7 +282,7 @@ class TestProbeGet:
         def too_slow(*a, **k):
             raise RateLimitTimeout("nintendo_moon")
 
-        monkeypatch.setattr(nintendo, "acquire", too_slow)
+        monkeypatch.setattr(nintendo, "_call", too_slow)
         assert nintendo.probe_get("tok", DAILY, {}).status is None
 
     @respx.mock
@@ -370,6 +373,40 @@ class TestRun:
 
         monkeypatch.setattr(nintendo, "mint_moon_token", slow)
         assert "could not be reached" in self._go(db)[1][0]
+
+    def test_a_request_held_back_while_signing_in_says_not_reached(self, db, monkeypatch):
+        self._account(db)
+
+        def held_back(*a, **k):
+            raise nintendo.NintendoRequestRejectedError("held back")
+
+        monkeypatch.setattr(nintendo, "mint_moon_token", held_back)
+        code, lines = self._go(db)
+        assert code == 1
+        assert "could not be reached" in lines[0]
+
+    def test_asks_held_back_part_way_make_the_conclusion_unknown_not_no_data(self, db, monkeypatch):
+        self._account(db)
+        monkeypatch.setattr(nintendo, "mint_moon_token", lambda *a, **k: "moon-token-xyz")
+        asked = {"monthly": 0}
+
+        def held_after_two(token, path, params, **kw):
+            if path == nintendo.OWNED_DEVICES_PATH:
+                return probe.Reply(200, {"ownedDevices": [{"deviceId": "D"}]})
+            if path == DAILY:
+                return probe.Reply(200, {"dailySummaries": []})
+            if path == MONTHLY:
+                asked["monthly"] += 1
+                if asked["monthly"] > 2:
+                    return probe.Reply(None)
+                return probe.Reply(200, {"summary": {"playingTime": 0}, "devices": []})
+            return probe.Reply(404, None)
+
+        monkeypatch.setattr(nintendo, "probe_get", held_after_two)
+        code, lines = self._go(db)
+        assert code == 0
+        assert lines[-1].startswith("Conclusion: unknown.")
+        assert "no play data" not in lines[-1]
 
     def _fake_get(self, monthly_body):
         def fake_get(token, path, params, **kw):

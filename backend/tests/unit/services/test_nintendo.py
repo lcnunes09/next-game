@@ -18,6 +18,9 @@ import respx
 from services import nintendo
 
 
+pytestmark = pytest.mark.usefixtures("open_nintendo_calls")
+
+
 class TestGeneratePkce:
     def test_verifier_is_dot_free_and_rfc7636_length(self):
         verifier, challenge = nintendo.generate_pkce()
@@ -316,16 +319,16 @@ class TestLinkAccountSteps:
     def test_a_queue_timeout_after_the_code_is_spent_says_start_over(self, monkeypatch):
         from services.rate_limiter import RateLimitTimeout
 
-        real_acquire = nintendo.acquire
+        real_call = nintendo._call
         calls = {"n": 0}
 
         def second_call_times_out(*args, **kwargs):
             calls["n"] += 1
             if calls["n"] == 2:
                 raise RateLimitTimeout("bucket")
-            return real_acquire(*args, **kwargs)
+            return real_call(*args, **kwargs)
 
-        monkeypatch.setattr(nintendo, "acquire", second_call_times_out)
+        monkeypatch.setattr(nintendo, "_call", second_call_times_out)
         with respx.mock:
             _mock_link_steps()
             with pytest.raises(nintendo.NintendoAuthenticationError) as exc:
