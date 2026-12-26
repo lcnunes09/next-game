@@ -618,6 +618,48 @@ class TestExchangeNpsso:
             psn.fetch_library("expired-npsso")
 
 
+class TestLinkingReportsWhyItStopped:
+    """Linking with a fresh code must not say "code rejected" when the real reason
+    was the app's own budget or a Sony outage."""
+
+    def _link_failing_with(self, monkeypatch, error):
+        class _BrokenClient(_FakeClient):
+            def trophy_summary(self):
+                raise error
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_BrokenClient()))
+        return psn.exchange_npsso("fresh-npsso")
+
+    def test_a_rejected_code_still_says_so(self, monkeypatch):
+        with pytest.raises(psn.PSNAuthenticationError) as caught:
+            self._link_failing_with(monkeypatch, _psnawp_error("PSNAWPAuthenticationError"))
+        assert str(caught.value) == sync_messages.PSN_CODE_REJECTED
+
+    def test_an_unrecognised_failure_keeps_the_old_rejected_message(self, monkeypatch):
+        with pytest.raises(psn.PSNAuthenticationError) as caught:
+            self._link_failing_with(monkeypatch, ValueError("surprise"))
+        assert str(caught.value) == sync_messages.PSN_CODE_REJECTED
+
+    @pytest.mark.parametrize("error", [
+        psn_rate_limit.PSNRateLimitExceeded("full"),
+        psn_rate_limit.PSNRateLimitUnavailable("down"),
+    ])
+    def test_a_budget_stop_is_not_called_a_rejected_code(self, monkeypatch, error):
+        with pytest.raises(psn.PSNBudgetStopped):
+            self._link_failing_with(monkeypatch, error)
+
+    def test_a_slow_down_and_an_outage_are_not_called_a_rejected_code(self, monkeypatch):
+        with pytest.raises(psn.PSNThrottled):
+            self._link_failing_with(monkeypatch, _psnawp_error("PSNAWPTooManyRequestsError"))
+        with pytest.raises(psn.PSNUnavailable):
+            self._link_failing_with(monkeypatch, _psnawp_error("PSNAWPServerError"))
+
+    def test_all_three_stops_share_one_base_class(self):
+        for cls in (psn.PSNThrottled, psn.PSNBudgetStopped, psn.PSNUnavailable):
+            assert issubclass(cls, psn.PSNStopped)
+            assert not issubclass(cls, psn.PSNAuthenticationError)
+
+
 # ── Rate limiting ─────────────────────────────────────────────────────────────
 
 class TestRateLimitHookIsAlwaysInstalled:

@@ -200,3 +200,25 @@ class TestSyncCatalog:
 
         assert result["removed"] == 1
         assert db.query(SubscriptionCatalogEntry).filter_by(game_id=stale_game.id).count() == 0
+
+
+class TestAccessTokenFailureReasons:
+    def _fail_with(self, monkeypatch, error):
+        client = _fake_client()
+        client.me.return_value.trophy_summary.side_effect = error
+        monkeypatch.setattr(ps_plus_sync, "_make_client", lambda npsso: client)
+        return ps_plus_sync._access_token("fake-npsso")
+
+    def test_a_rejected_session_still_says_it_expired(self, monkeypatch):
+        from psnawp_api.core import psnawp_exceptions as px
+        from services import psn, sync_messages
+
+        with pytest.raises(psn.PSNAuthenticationError) as caught:
+            self._fail_with(monkeypatch, px.PSNAWPUnauthorizedError("{}"))
+        assert str(caught.value) == sync_messages.PSN_SESSION_EXPIRED
+
+    def test_a_budget_stop_is_not_called_an_expired_session(self, monkeypatch):
+        from services import psn, psn_rate_limit
+
+        with pytest.raises(psn.PSNBudgetStopped):
+            self._fail_with(monkeypatch, psn_rate_limit.PSNRateLimitExceeded("full"))

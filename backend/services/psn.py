@@ -56,19 +56,25 @@ class PSNAuthenticationError(RuntimeError):
     """The npsso is malformed, expired, or otherwise doesn't work."""
 
 
-class PSNThrottled(RuntimeError):
+class PSNStopped(RuntimeError):
+    """Base of the stops that are not a rejected sign-in; routes answer them as temporary."""
+
+
+class PSNThrottled(PSNStopped):
     """Sony answered 429: it asked the app to slow down. The sign-in is fine."""
 
 
-class PSNBudgetStopped(RuntimeError):
+class PSNBudgetStopped(PSNStopped):
     """The app's own request budget stopped the sync before Sony was called. The sign-in is fine."""
 
 
-class PSNUnavailable(RuntimeError):
+class PSNUnavailable(PSNStopped):
     """Sony failed to answer (server error, timeout, dropped connection). The sign-in is fine."""
 
 
-def _classify_fetch_error(exc: Exception) -> Optional[Exception]:
+def _classify_fetch_error(
+    exc: Exception, sign_in_message: str = sync_messages.PSN_CODE_STOPPED
+) -> Optional[Exception]:
     """
     Why a library fetch failed, as an error that says so — or None when the cause is
     not recognised, so the caller re-raises the original instead of guessing.
@@ -98,7 +104,7 @@ def _classify_fetch_error(exc: Exception) -> Optional[Exception]:
         # The code expires roughly every 10 days with no silent renewal (confirmed
         # against a real account — Sony's own refresh token lifetime), so this is the
         # expected way for a sign-in to end.
-        return PSNAuthenticationError(sync_messages.PSN_CODE_STOPPED)
+        return PSNAuthenticationError(sign_in_message)
     return None
 
 
@@ -165,8 +171,13 @@ def exchange_npsso(npsso: str) -> dict:
     try:
         client = psnawp.me()
         client.trophy_summary()  # forces the exchange; cheapest real call that exists
-    except Exception as exc:  # noqa: BLE001 — any of PSNAWP's several auth exceptions
-        raise PSNAuthenticationError(sync_messages.PSN_CODE_REJECTED) from exc
+    except Exception as exc:  # noqa: BLE001
+        # A code that fails for a reason nobody recognised is still reported as rejected:
+        # the user is pasting a fresh one and can try again.
+        raise (
+            _classify_fetch_error(exc, sign_in_message=sync_messages.PSN_CODE_REJECTED)
+            or PSNAuthenticationError(sync_messages.PSN_CODE_REJECTED)
+        ) from exc
 
     authenticator = getattr(psnawp, "authenticator", None)
     expires_at = None

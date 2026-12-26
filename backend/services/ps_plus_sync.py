@@ -36,7 +36,7 @@ import subscriptions
 from config import get_settings
 from models import GamePlatformRef, PlatformAccount
 from services import psn_rate_limit, sync_messages
-from services.psn import PSNAuthenticationError, _make_client
+from services.psn import PSNAuthenticationError, _classify_fetch_error, _make_client
 from services.subscription_matching import build_normalised_index, find_or_create_game, sweep_stale_entries, upsert_entry
 
 logger = logging.getLogger(__name__)
@@ -55,8 +55,11 @@ def _access_token(npsso: str) -> str:
     client = _make_client(npsso)
     try:
         client.me().trophy_summary()
-    except Exception as exc:  # noqa: BLE001 — any of PSNAWP's several auth exceptions
-        raise PSNAuthenticationError(sync_messages.PSN_SESSION_EXPIRED) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise (
+            _classify_fetch_error(exc, sign_in_message=sync_messages.PSN_SESSION_EXPIRED)
+            or PSNAuthenticationError(sync_messages.PSN_SESSION_EXPIRED)
+        ) from exc
     return client.authenticator.token_response["access_token"]
 
 
