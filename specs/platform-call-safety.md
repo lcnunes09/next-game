@@ -274,7 +274,11 @@ the same streak and rest steps as Xbox. Difference from the plan: PSN's two list
 (played titles and trophy titles) are matched by name, so a half-read pair would
 leave games without trophies; a stop therefore ends the sync with nothing imported
 (`budget_stopped` or `throttled`) instead of `partial`, and the next run starts again.
-A typical library needs far fewer requests than the 60-per-sync default.
+A typical library needs far fewer requests than the 60-per-sync default. A library
+that needed more requests than the sync cap would stop at the cap on every run and never
+progress; if that ever shows up, the fix is a resumable fetch like Xbox's, not a higher
+cap. Linking a PlayStation account stays outside the caps (one sign-in check, still
+counted), like Xbox linking.
 
 ### Phase 4b — Nintendo
 Move to the shared policy and to fail closed. The `nintendo_moon` bucket keeps capacity 2 only if a test shows two calls in a row stay within the 9 s average; otherwise it moves to capacity 1. **Tests**: Redis down refuses calls

@@ -53,8 +53,8 @@ PSN_BUDGET_UNAVAILABLE = (
     "Your sign-in is fine. Try again shortly."
 )
 PSN_LIMIT_REACHED = (
-    "The app reached its own safety limit for PlayStation calls, so this sync did not run. "
-    "Your sign-in is fine. The next sync will try again later."
+    "The app reached its own safety limit for PlayStation calls, so this sync stopped before anything "
+    "was updated. Your sign-in is fine. The next sync will try again later."
 )
 PSN_UNAVAILABLE = "PlayStation did not answer properly. Your sign-in is fine. The next sync will try again."
 

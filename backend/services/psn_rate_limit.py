@@ -109,11 +109,29 @@ def new_run(redis_url: str) -> call_policy.CallBudget:
     return budget
 
 
+#: Set while a person links an account: that one sign-in check is counted but not refused
+#: by the caps or rests, so a rest after a slow-down never makes linking fail.
+_LINKING: contextvars.ContextVar = contextvars.ContextVar("psn_linking", default=False)
+
+
+class linking:
+    """`with psn_rate_limit.linking():` around the sign-in check of a link."""
+
+    def __enter__(self):
+        self._token = _LINKING.set(True)
+
+    def __exit__(self, *exc):
+        _LINKING.reset(self._token)
+        return False
+
+
 def before_request(redis_url: str, ceiling: int = CEILING):
     """
     Every PSN request asks here first: the 15-minute budget, then the shared rules
     (day and sync caps, rests, breaker). Raises before anything is sent.
     """
+    if _LINKING.get():
+        return None
     enforce_budget(redis_url, 1, ceiling=ceiling)
     budget = _RUN.get() or new_run(redis_url)
     return call_guard.begin_call(redis_url, budget)
@@ -122,6 +140,9 @@ def before_request(redis_url: str, ceiling: int = CEILING):
 def after_request(redis_url: str, guard, exc: BaseException | None = None) -> None:
     """Count the request in both windows, and feed a slow-down or outage into the shared rest rules."""
     record(redis_url, 1)  # counts even a failed attempt — it still reached Sony's server
+    if guard is None:  # linking: counted above, not part of the rules' streak
+        call_policy.record_call(redis_url, "psn")
+        return
     call_guard.end_call(guard, *_failure_of(exc))
 
 

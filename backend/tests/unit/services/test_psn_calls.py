@@ -153,7 +153,7 @@ def test_outages_feed_the_same_streak():
     (cp.SYNC_CAP, psn.PSNBudgetStopped, sync_messages.PSN_LIMIT_REACHED),
     (cp.REDIS_UNAVAILABLE, psn.PSNBudgetStopped, sync_messages.PSN_BUDGET_UNAVAILABLE),
     (cp.PAUSED, psn.PSNThrottled, sync_messages.PSN_THROTTLED),
-    (cp.BREAKER_OPEN, psn.PSNThrottled, sync_messages.PSN_THROTTLED),
+    (cp.BREAKER_OPEN, psn.PSNUnavailable, sync_messages.PSN_UNAVAILABLE),
 ])
 def test_a_stop_from_the_shared_rules_is_never_a_sign_in_failure(reason, kind, message):
     error = psn._classify_fetch_error(cp.CallBlocked("psn", reason))
@@ -178,3 +178,83 @@ def test_a_catalogue_page_is_counted_once_in_each_window(monkeypatch):
     ps_plus_sync._fetch_page("token", 0)
     assert cp.calls_today(URL, "psn") == 1
     assert rl.requests_in_window(URL) == 1
+
+
+def test_a_breaker_stop_is_worded_as_an_outage_not_a_slow_down():
+    error = psn._classify_fetch_error(cp.CallBlocked("psn", cp.BREAKER_OPEN))
+    assert type(error) is psn.PSNUnavailable
+    assert str(error) == sync_messages.PSN_UNAVAILABLE
+
+
+# ── Linking stays outside the caps ────────────────────────────────────────────
+
+def test_linking_is_not_refused_by_a_rest_but_is_still_counted():
+    install(lambda: "ok")
+    cp.pause(URL, "psn", 3600)
+    with pytest.raises(cp.CallBlocked):
+        send()
+    with rl.linking():
+        assert send() == "ok"
+    assert rl.requests_in_window(URL) == 1
+    assert cp.calls_today(URL, "psn") == 1
+    with pytest.raises(cp.CallBlocked):  # back under the rules afterwards
+        send()
+
+
+def test_linking_a_slow_down_does_not_feed_the_rest_streak():
+    def slow():
+        raise px.PSNAWPTooManyRequestsError("x")
+
+    install(slow)
+    with rl.linking():
+        for _ in range(cg.STREAK_LIMIT + 1):
+            with pytest.raises(px.PSNAWPTooManyRequestsError):
+                send()
+    assert cp.paused_until(URL, "psn") is None
+
+
+# ── The catalogue page request ────────────────────────────────────────────────
+
+def _page_http(monkeypatch, status=200, raises=None):
+    class Fake:
+        def __init__(self, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url, headers=None):
+            if raises:
+                raise raises
+            return type("R", (), {"status_code": status, "raise_for_status": lambda s: None, "json": lambda s: {}})()
+
+    monkeypatch.setattr(ps_plus_sync.httpx, "Client", Fake)
+    monkeypatch.setattr(ps_plus_sync.settings, "redis_url", URL)
+    rl.new_run(URL)
+
+
+@pytest.mark.parametrize("status,kind", [(429, psn.PSNThrottled), (503, psn.PSNUnavailable), (500, psn.PSNUnavailable)])
+def test_a_catalogue_slow_down_or_outage_is_a_stop_not_a_crash(monkeypatch, status, kind):
+    _page_http(monkeypatch, status)
+    with pytest.raises(kind):
+        ps_plus_sync._fetch_page("token", 0)
+
+
+def test_a_catalogue_401_is_a_rejected_sign_in(monkeypatch):
+    _page_http(monkeypatch, 401)
+    with pytest.raises(psn.PSNAuthenticationError):
+        ps_plus_sync._fetch_page("token", 0)
+
+
+def test_a_blocked_catalogue_request_is_a_stop_not_a_crash(monkeypatch):
+    _page_http(monkeypatch)
+    cp.pause(URL, "psn", 3600)
+    with pytest.raises(psn.PSNThrottled):
+        ps_plus_sync._fetch_page("token", 0)
+
+
+def test_catalogue_timeouts_count_as_failures_and_rest_the_service(monkeypatch):
+    import httpx
+
+    _page_http(monkeypatch, raises=httpx.ReadTimeout("slow"))
+    for _ in range(cg.STREAK_LIMIT):
+        with pytest.raises(psn.PSNUnavailable):
+            ps_plus_sync._fetch_page("token", 0)
+    assert cp.paused_until(URL, "psn") is not None

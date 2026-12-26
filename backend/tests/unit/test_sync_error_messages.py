@@ -32,8 +32,8 @@ REAL_MESSAGES = [
      "The next sync will try again later.", "sync_failed"),
     ("The app paused PlayStation calls to stay within its own safety limit. Your sign-in is fine. "
      "Try again in about 15 minutes.", "sync_failed"),
-    ("The app reached its own safety limit for PlayStation calls, so this sync did not run. "
-     "Your sign-in is fine. The next sync will try again later.", "sync_failed"),
+    ("The app reached its own safety limit for PlayStation calls, so this sync stopped before anything "
+     "was updated. Your sign-in is fine. The next sync will try again later.", "sync_failed"),
     ("The app could not check its PlayStation safety limit, so it did not call PlayStation. "
      "Your sign-in is fine. Try again shortly.", "sync_failed"),
     ("PlayStation did not answer properly. Your sign-in is fine. The next sync will try again.", "sync_failed"),

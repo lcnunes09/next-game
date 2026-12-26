@@ -101,6 +101,8 @@ def _classify_fetch_error(
             return PSNBudgetStopped(sync_messages.PSN_LIMIT_REACHED)
         if exc.reason == call_policy.REDIS_UNAVAILABLE:
             return PSNBudgetStopped(sync_messages.PSN_BUDGET_UNAVAILABLE)
+        if exc.reason == call_policy.BREAKER_OPEN:
+            return PSNUnavailable(sync_messages.PSN_UNAVAILABLE)
         return PSNThrottled(sync_messages.PSN_THROTTLED)
     if isinstance(exc, px.PSNAWPTooManyRequestsError):
         return PSNThrottled(sync_messages.PSN_THROTTLED)
@@ -176,8 +178,9 @@ def exchange_npsso(npsso: str) -> dict:
     """
     psnawp = _make_client(npsso)
     try:
-        client = psnawp.me()
-        client.trophy_summary()  # forces the exchange; cheapest real call that exists
+        with psn_rate_limit.linking():
+            client = psnawp.me()
+            client.trophy_summary()  # forces the exchange; cheapest real call that exists
     except Exception as exc:  # noqa: BLE001
         # A code that fails for a reason nobody recognised is still reported as rejected:
         # the user is pasting a fresh one and can try again.
