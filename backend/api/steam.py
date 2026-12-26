@@ -82,6 +82,8 @@ def stop_message(reason: Optional[str]) -> Optional[str]:
         return None
     if reason in (call_policy.SYNC_CAP, call_policy.DAILY_CAP):
         return sync_messages.STEAM_LIMIT_REACHED
+    if reason == "failed":
+        return sync_messages.STEAM_UNAVAILABLE
     return sync_messages.STEAM_THROTTLED
 
 
@@ -159,7 +161,7 @@ def _achievement_is_unlocked(ach: dict) -> bool:
     return False
 
 
-async def fetch_owned_games(steam_id: str) -> list[dict]:
+async def fetch_owned_games(steam_id: str, stats: Optional[SteamCallStats] = None) -> list[dict]:
     """
     Fetch owned games from Steam API.
     
@@ -176,7 +178,7 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         "include_played_free_games": 1,
         "format": "json",
     }
-    resp = await _steam_get(url, params, timeout=30)
+    resp = await _steam_get(url, params, timeout=30, stats=stats)
     resp.raise_for_status()
     data = resp.json()
     owned_games = data.get("response", {}).get("games", [])
@@ -190,7 +192,7 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
         "format": "json",
     }
     try:
-        resp = await _steam_get(recent_url, recent_params, timeout=30)
+        resp = await _steam_get(recent_url, recent_params, timeout=30, stats=stats)
         resp.raise_for_status()
         data = resp.json()
         recent_games = data.get("response", {}).get("games", [])
@@ -213,14 +215,14 @@ async def fetch_owned_games(steam_id: str) -> list[dict]:
     return owned_games
 
 
-async def fetch_player_summary(steam_id: str) -> Optional[dict]:
+async def fetch_player_summary(steam_id: str, stats: Optional[SteamCallStats] = None) -> Optional[dict]:
     url = f"{STEAM_API_BASE}/ISteamUser/GetPlayerSummaries/v0002/"
     params = {
         "key": settings.steam_api_key,
         "steamids": steam_id,
         "format": "json",
     }
-    resp = await _steam_get(url, params)
+    resp = await _steam_get(url, params, stats=stats)
     resp.raise_for_status()
     data = resp.json()
     players = data.get("response", {}).get("players", [])
@@ -283,8 +285,8 @@ async def _fetch_player_achievements_raw(
                 stats.stopped = exc.reason
             logger.warning("GetPlayerAchievements held back (%s) at appid=%s", exc.reason, appid)
             return _fail("rate_limited" if exc.reason == call_policy.THROTTLED else f"blocked_{exc.reason}")
-        except call_guard.CallFailed:
-            return _fail("transport_error")
+        except call_guard.CallFailed as exc:
+            return _fail(f"http_{exc.status}" if exc.status else "transport_error")
         except Exception:
             return _fail("transport_error")
         if resp.status_code != 200:
@@ -336,7 +338,11 @@ async def fetch_achievements(
     achievements = await _fetch_player_achievements_raw(steam_id, appid, client=client, stats=stats)
     if achievements is None:
         return None
-    achievements = await _only_earnable(achievements, appid, client=client, lane=Lane.BACKGROUND, stats=stats)
+    try:
+        achievements = await _only_earnable(achievements, appid, client=client, lane=Lane.BACKGROUND, stats=stats)
+    except call_policy.CallBlocked:
+        # The total could not be checked against the live list, so nothing is saved for this game.
+        return None
     return summarize_achievements(achievements)
 
 
@@ -349,13 +355,16 @@ _live_names_cache: dict[int, tuple[float, frozenset]] = {}
 
 async def fetch_live_achievement_names(
     appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane = Lane.BACKGROUND,
-    stats: Optional[SteamCallStats] = None,
+    stats: Optional[SteamCallStats] = None, raise_on_block: bool = False,
 ) -> frozenset | None:
     """Names of the achievements Steam currently lists as live for a game
     (GetGlobalAchievementPercentagesForApp, a public call that needs no key).
 
     None when Steam did not give a usable list; callers then keep the player's
-    own list as it is. Failures are never cached.
+    own list as it is. Failures are never cached. With `raise_on_block`, a stop
+    from the shared rules (a cap or a rest) is raised instead, so the caller can
+    tell "Steam gave no list" from "no call was made" and not save a total it
+    could not check.
     """
     cached = _live_names_cache.get(appid)
     if cached is not None and time.monotonic() - cached[0] < _LIVE_NAMES_TTL_SECONDS:
@@ -368,7 +377,13 @@ async def fetch_live_achievement_names(
         if resp.status_code != 200:
             return None
         data = resp.json()
-    except Exception:  # includes a stop from the shared rules and a token wait that ran out
+    except call_policy.CallBlocked as exc:
+        if stats is not None and stats.stopped is None:
+            stats.stopped = exc.reason
+        if raise_on_block:
+            raise
+        return None
+    except Exception:  # includes a token wait that ran out
         return None
 
     block = data.get("achievementpercentages") if isinstance(data, dict) else None
@@ -393,7 +408,9 @@ async def _only_earnable(
     has_locked = any(isinstance(a, dict) and not _achievement_is_unlocked(a) for a in achievements)
     if not has_locked:
         return achievements
-    live = await fetch_live_achievement_names(appid, client, lane=lane, stats=stats)
+    live = await fetch_live_achievement_names(
+        appid, client, lane=lane, stats=stats, raise_on_block=stats is not None
+    )
     kept, _ = earnable_subset(achievements, live)
     return kept
 

@@ -587,13 +587,14 @@ async def _sync_library_bg(steam_id: str) -> None:
         upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary, stop_message,
     )
     from config import get_settings
-    from services import call_guard
+    from services import call_guard, call_policy
 
     started = time.monotonic()
     db = SessionLocal()
     user_id = None
+    call_stats = SteamCallStats()
     try:
-        profile = await fetch_player_summary(steam_id)
+        profile = await fetch_player_summary(steam_id, stats=call_stats)
         if not profile:
             logger.warning("Sync skipped: Steam profile not found for %s", steam_id)
             sync_state.set_steam_error(steam_id, sync_messages.STEAM_PROFILE_NOT_FOUND)
@@ -601,7 +602,7 @@ async def _sync_library_bg(steam_id: str) -> None:
 
         user = upsert_user(db, steam_id, profile)
         user_id = user.id
-        games_raw = await fetch_owned_games(steam_id)
+        games_raw = await fetch_owned_games(steam_id, stats=call_stats)
 
         # GetOwnedGames answers an empty list both for a private profile and
         # for a public profile whose "Game details" are private. With nothing
@@ -655,7 +656,6 @@ async def _sync_library_bg(steam_id: str) -> None:
         ach_call_count = 0
         ach_fetched = 0
         ach_skipped = 0
-        call_stats = SteamCallStats()
         # One client for every achievement call in this sync — a fresh
         # AsyncClient per game paid a TCP/TLS handshake ~300 times; a shared
         # client keeps the connection alive across the whole run. Pacing is
@@ -696,6 +696,11 @@ async def _sync_library_bg(steam_id: str) -> None:
             await _enrich_batch(db)
         except Exception:
             logger.exception("Post-sync enrichment failed (non-fatal)")
+    except (call_policy.CallBlocked, call_guard.CallFailed) as exc:
+        # The shared rules held Steam back (a cap, a rest or outages): say so, not "check the key".
+        reason = exc.reason if isinstance(exc, call_policy.CallBlocked) else "failed"
+        logger.warning("Sync stopped (%s) for %s", reason, steam_id)
+        sync_state.set_steam_error(steam_id, stop_message(reason))
     except Exception:
         logger.exception("Sync failed for %s", steam_id)
         sync_state.set_steam_error(

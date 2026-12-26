@@ -1335,6 +1335,33 @@ class TestSyncLibraryBackground:
         assert account.sync_last_error == sync_messages.STEAM_LIMIT_REACHED
         assert account.last_sync_at is not None
 
+    @pytest.mark.parametrize("error,message_name", [
+        ("blocked", "STEAM_LIMIT_REACHED"),
+        ("failed", "STEAM_UNAVAILABLE"),
+    ])
+    async def test_bg_sync_stopped_on_the_first_calls_does_not_blame_the_key(self, db, error, message_name):
+        from unittest.mock import AsyncMock, patch
+        from api.library import _sync_library_bg
+        from services import call_guard, call_policy, sync_messages
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        sync_state.ensure_account(db, user, "steam", STEAM_ID)
+        db.commit()
+        raised = call_policy.CallBlocked("steam_web", "daily_cap") if error == "blocked" \
+            else call_guard.CallFailed("steam_web", "server_error", 503)
+
+        with (
+            patch("api.steam.fetch_player_summary", new=AsyncMock(side_effect=raised)),
+            patch("api.stats._invalidate"),
+        ):
+            await _sync_library_bg(STEAM_ID)
+
+        db.expire_all()
+        account = sync_state.steam_account(db, STEAM_ID)
+        assert account.sync_last_error == getattr(sync_messages, message_name)
+        assert "STEAM_API_KEY" not in account.sync_last_error
+
     async def test_bg_sync_commits_in_batches_not_once_per_game(self, db):
         """Regression guard: upsert_game/upsert_user_game used to each
         commit per call — ~2 round-trip commits per owned game. A 60-game

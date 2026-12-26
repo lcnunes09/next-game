@@ -305,7 +305,7 @@ tests keep passing; day cap stops a sync as `partial`.
 `api.steam._steam_get`: the `steam_web` bucket still paces it and keeps room for a person
 waiting, and the shared guard adds the per-sync and per-day caps, Retry-After, jittered
 backoff, rests and the breaker. A person waiting gets one attempt. A 403 or 404 is an
-answer, not a sign-in failure. A stopped sync keeps going without Steam calls, so
+answer, not a sign-in failure. Three failures in a row (any mix of 429 and 5xx) rest the service for an hour, so a few app ids that always answer 500 could pause achievements for the rest of a sync; Steam normally answers an unknown app with 400 or 403, which are answers here. A total that could not be checked against the live list (a cap landed between the two calls) is never saved for that game. A stopped sync keeps going without Steam calls, so
 playtime still updates, stored achievements are left as they were, and the account shows
 a plain "skipped some achievements" message. The old 60-second cap on a stated wait is
 replaced by the shared 15-minute rule (longer waits rest the service). Games are always

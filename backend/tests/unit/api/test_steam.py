@@ -838,7 +838,6 @@ class TestEarnableTotals:
         assert (first["total"], second["total"], third["total"]) == (3, 2, 2)
 
 
-
 # ── The shared caps ──────────────────────────────────────────────────────────
 
 class TestSteamCaps:
@@ -901,3 +900,51 @@ class TestSteamCaps:
         with patch("api.steam.acquire_async", new=AsyncMock()):
             assert await fetch_achievements(STEAM_ID, 570, stats=stats) is None
         assert stats.stopped is None
+
+    @respx.mock
+    async def test_a_total_that_could_not_be_checked_is_not_returned(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_STEAM_WEB_SYNC_CAP", "1")
+        respx.get(ACH_URL).mock(return_value=httpx.Response(200, json=_player_json(1, 2)))
+        live = respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json=_live_json(["A0", "L0"])))
+        stats = SteamCallStats()
+        with patch("api.steam.acquire_async", new=AsyncMock()):
+            result = await fetch_achievements(STEAM_ID, 570, stats=stats)
+        assert result is None  # a total that could not be checked is never stored
+        assert not live.called
+        assert stats.stopped == "sync_cap"
+
+    @respx.mock
+    async def test_a_404_is_an_answer_too(self):
+        respx.get(ACH_URL).mock(return_value=httpx.Response(404))
+        stats = SteamCallStats()
+        with patch("api.steam.acquire_async", new=AsyncMock()):
+            assert await fetch_achievements(STEAM_ID, 570, stats=stats) is None
+        assert stats.stopped is None
+
+    @respx.mock
+    async def test_a_persistent_server_error_is_reported_with_its_status(self, monkeypatch):
+        from api.steam import FetchOutcome, _fetch_player_achievements_raw
+
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "2")  # fewer than the streak that starts a rest
+
+        respx.get(ACH_URL).mock(return_value=httpx.Response(500))
+        outcome = FetchOutcome()
+        with patch("api.steam.acquire_async", new=AsyncMock()):
+            assert await _fetch_player_achievements_raw(STEAM_ID, 570, outcome=outcome) is None
+        assert outcome.reason == "http_500"
+
+    async def test_the_profile_and_owned_games_calls_count_toward_the_sync_cap(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_STEAM_WEB_SYNC_CAP", "1")
+        respx.mock.start()
+        try:
+            respx.get(f"{STEAM_API_BASE}/ISteamUser/GetPlayerSummaries/v0002/").mock(
+                return_value=httpx.Response(200, json={"response": {"players": [{"steamid": STEAM_ID}]}}))
+            stats = SteamCallStats()
+            with patch("api.steam.acquire_async", new=AsyncMock()):
+                assert await fetch_player_summary(STEAM_ID, stats=stats) is not None
+                from services import call_policy
+                with pytest.raises(call_policy.CallBlocked):
+                    await fetch_owned_games(STEAM_ID, stats=stats)
+        finally:
+            respx.mock.stop()
+            respx.mock.reset()
