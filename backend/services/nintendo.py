@@ -32,16 +32,20 @@ The Switch has no achievement/trophy system at all, ever (true for Switch 2
 too) — `NintendoTitle` carries no achievement/points fields, the same way a
 Steam title with no achievement data already flows through this app.
 
-Every real network call is rate-limited through the shared
-`services.rate_limiter` "nintendo_moon" bucket — unlike PlayStation's
-PSNAWP, there is no third-party SDK with its own client-reset limiter to
-fight, since this module talks to Nintendo's servers directly.
+Every real network call goes through `_call`: a 9 second gap between calls,
+the shared per-sync and per-day caps, rests after repeated slow-downs and the
+circuit breaker (services/call_policy.py, services/call_guard.py). Unlike
+PlayStation's PSNAWP there is no third-party SDK to fight, since this module
+talks to Nintendo's servers directly. Linking an account is counted but not
+refused by the caps or rests (specs/platform-call-safety.md).
 """
 import base64
+import contextvars
 import hashlib
 import json
 import logging
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
@@ -50,8 +54,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 
 from config import get_settings
-from services import sync_messages
-from services.rate_limiter import Lane, RateLimitTimeout, acquire
+from services import call_guard, call_policy, sync_messages
+from services.rate_limiter import Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -302,8 +306,88 @@ def _json_or_unreadable(response: httpx.Response) -> dict:
     return data
 
 
+#: The allowance of the Nintendo run in progress; a run starts with `new_run()`.
+_RUN: contextvars.ContextVar = contextvars.ContextVar("nintendo_call_budget", default=None)
+
+
+def new_run() -> call_policy.CallBudget:
+    budget = call_policy.CallBudget(settings.redis_url, "nintendo")
+    _RUN.set(budget)
+    return budget
+
+
+def _blocked_message(reason: str) -> str:
+    if reason in (call_policy.SYNC_CAP, call_policy.DAILY_CAP):
+        return sync_messages.SWITCH_LIMIT_REACHED
+    if reason == call_policy.REDIS_UNAVAILABLE:
+        return sync_messages.SWITCH_BUDGET_UNAVAILABLE
+    if reason == call_policy.BREAKER_OPEN:
+        return SWITCH_UNREACHABLE
+    return sync_messages.SWITCH_THROTTLED
+
+
+class _Seen:
+    """What a caller learned from the answer, when it is not an exception."""
+
+    status: Optional[int] = 200
+
+
+@contextmanager
+def _call(*, timeout: float, linking: bool = False):
+    """
+    Wrap one real request in the shared rules.
+
+    Before it: the caps, rests and breaker (a stop becomes a plain-language
+    NintendoRequestRejectedError, never a sign-in failure) and the 9 second gap.
+    After it: the request is counted, and a 429, server error or dropped
+    connection feeds the streak and rest steps. A linking request is counted
+    only.
+    """
+    redis_url = settings.redis_url
+    guard = None
+    if not linking:
+        try:
+            guard = call_guard.begin_call(redis_url, _RUN.get() or new_run())
+        except call_policy.CallBlocked as exc:
+            raise NintendoRequestRejectedError(_blocked_message(exc.reason)) from None
+        try:
+            call_policy.wait_for_gap(redis_url, "nintendo", timeout=timeout)
+        except RateLimitTimeout:
+            # Nothing was sent, so nothing is counted; the wait for the gap ran out.
+            raise NintendoRequestRejectedError(sync_messages.SWITCH_THROTTLED) from None
+    seen = _Seen()
+    try:
+        yield seen
+    except httpx.HTTPStatusError as exc:
+        _finish(guard, exc.response.status_code)
+        raise
+    except httpx.TransportError:
+        _finish(guard, None, transport=True)
+        raise
+    except BaseException:
+        _finish(guard, seen.status)
+        raise
+    else:
+        _finish(guard, seen.status)
+
+
+def _finish(guard, status: Optional[int], *, transport: bool = False) -> None:
+    if guard is None:
+        call_policy.record_call(settings.redis_url, "nintendo")
+        return
+    kind = None
+    if transport:
+        kind = call_guard.TIMEOUT_KIND
+    elif status == 429:
+        kind = call_guard.THROTTLED_KIND
+    elif status is not None and status >= 500:
+        kind = call_guard.SERVER_KIND
+    call_guard.end_call(guard, kind, status if kind else None)
+
+
 def exchange_session_token_code(
-    code: str, verifier: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0
+    code: str, verifier: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0,
+    linking: bool = False,
 ) -> tuple[str, Optional[datetime]]:
     """POST the authorization code + PKCE verifier for a long-lived
     session_token. Returns (session_token, expires_at) — expires_at is read
@@ -311,23 +395,23 @@ def exchange_session_token_code(
     the real check on every later call is Nintendo's own 401, not this
     locally-read value. Interactive by default: this is the link-time
     exchange, run while the user is waiting on the request."""
-    acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
     try:
-        response = httpx.post(
-            f"{NA_API_BASE}/api/session_token",
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Accept": "application/json",
-                "User-Agent": "NASDKAPI; Android",
-            },
-            data={
-                "client_id": CLIENT_ID,
-                "session_token_code": code,
-                "session_token_code_verifier": verifier,
-            },
-            timeout=15,
-        )
-        response.raise_for_status()
+        with _call(timeout=timeout, linking=linking):
+            response = httpx.post(
+                f"{NA_API_BASE}/api/session_token",
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Accept": "application/json",
+                    "User-Agent": "NASDKAPI; Android",
+                },
+                data={
+                    "client_id": CLIENT_ID,
+                    "session_token_code": code,
+                    "session_token_code_verifier": verifier,
+                },
+                timeout=15,
+            )
+            response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         # The status code only — the response body and the code itself are
         # credentials-adjacent and stay out of the logs.
@@ -347,30 +431,46 @@ def exchange_session_token_code(
 
 
 def _mint_access_token(
-    session_token: str, *, lane: Lane, timeout: float, return_moon_token: bool = False
+    session_token: str, *, lane: Lane, timeout: float, return_moon_token: bool = False,
+    linking: bool = False,
 ) -> str:
     """A fresh 15-minute token from the long-lived session_token — the
     access_token, or (return_moon_token) the id_token the Parental Controls
     service expects as its bearer, falling back to the access_token —
     minted at the start of every sync, never persisted itself (unlike
     session_token, which is what api/platforms.py stores as oauth_token)."""
-    acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
     try:
-        response = httpx.post(
-            f"{NA_API_BASE}/api/token",
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 8.0.0)",
-            },
-            json={
-                "client_id": CLIENT_ID,
-                "session_token": session_token,
-                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer-session-token",
-            },
-            timeout=15,
-        )
-        response.raise_for_status()
+        with _call(timeout=timeout, linking=linking):
+            response = httpx.post(
+                f"{NA_API_BASE}/api/token",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 8.0.0)",
+                },
+                json={
+                    "client_id": CLIENT_ID,
+                    "session_token": session_token,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer-session-token",
+                },
+                timeout=15,
+            )
+            response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        logger.warning("Nintendo token request refused: HTTP %s", status)
+        if status == 429 or status >= 500 or status == 408:
+            # A slow-down or an outage says nothing about the sign-in.
+            message = sync_messages.SWITCH_THROTTLED if status == 429 else SWITCH_UNREACHABLE
+            if linking:
+                raise NintendoAuthenticationError(LINK_UNREACHABLE) from None
+            raise NintendoRequestRejectedError(message) from None
+        raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from exc
+    except httpx.TransportError as exc:
+        logger.warning("Nintendo token request failed: %s", type(exc).__name__)
+        if linking:
+            raise NintendoAuthenticationError(LINK_UNREACHABLE) from exc
+        raise NintendoRequestRejectedError(SWITCH_UNREACHABLE) from None
     except httpx.HTTPError as exc:
         raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from exc
 
@@ -382,23 +482,23 @@ def _mint_access_token(
 
 
 def fetch_identity(
-    access_token: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0
+    access_token: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 30.0, linking: bool = False
 ) -> dict:
     """The Nintendo Account id (naId) + nickname — fetched once, at link
     time. Later syncs reuse the stored naId (PlatformAccount.platform_user_id)
     rather than re-fetching it."""
-    acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
-    response = httpx.get(
-        f"{NA_ACCOUNT_API_BASE}/users/me",
-        headers={
-            "Accept-Language": "en-GB",
-            "User-Agent": "NASDKAPI; Android",
-            "Accept": "application/json",
-            "Authorization": f"Bearer {access_token}",
-        },
-        timeout=15,
-    )
-    response.raise_for_status()
+    with _call(timeout=timeout, linking=linking):
+        response = httpx.get(
+            f"{NA_ACCOUNT_API_BASE}/users/me",
+            headers={
+                "Accept-Language": "en-GB",
+                "User-Agent": "NASDKAPI; Android",
+                "Accept": "application/json",
+                "Authorization": f"Bearer {access_token}",
+            },
+            timeout=15,
+        )
+        response.raise_for_status()
     data = _json_or_unreadable(response)
     na_id = data.get("id")
     if not na_id:
@@ -440,13 +540,13 @@ def link_account(code: str, verifier: str) -> dict:
     like PlayStation's npsso is what survives past its own link request.
     """
     session_token, expires_at = _link_step(
-        "exchange", exchange_session_token_code, code, verifier, code_spent=False
+        "exchange", exchange_session_token_code, code, verifier, code_spent=False, linking=True
     )
     access_token = _link_step(
-        "mint", _mint_access_token, session_token, lane=Lane.INTERACTIVE, timeout=30.0
+        "mint", _mint_access_token, session_token, lane=Lane.INTERACTIVE, timeout=30.0, linking=True
     )
     try:
-        identity = _link_step("identity", fetch_identity, access_token)
+        identity = _link_step("identity", fetch_identity, access_token, linking=True)
     except httpx.HTTPError as exc:
         # The code is single-use and already spent here, so say to start over.
         logger.warning("Nintendo identity fetch failed: %s", type(exc).__name__)
@@ -459,15 +559,15 @@ def _moon_get(
 ) -> dict:
     """GET one Parental Controls path. A refusal becomes a plain-language
     error: nothing from the HTTP error text (address, ids) reaches the user."""
-    acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
     try:
-        response = httpx.get(
-            f"{MOON_API_BASE}{path}",
-            params=params,
-            headers={**_MOON_HEADERS, "Authorization": f"Bearer {token}"},
-            timeout=15,
-        )
-        response.raise_for_status()
+        with _call(timeout=timeout):
+            response = httpx.get(
+                f"{MOON_API_BASE}{path}",
+                params=params,
+                headers={**_MOON_HEADERS, "Authorization": f"Bearer {token}"},
+                timeout=15,
+            )
+            response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         logger.warning("Nintendo Moon request refused: HTTP %s on %s", status, path)
@@ -475,7 +575,9 @@ def _moon_get(
             raise NintendoAuthenticationError(sync_messages.SWITCH_LINK_STOPPED) from None
         if status == 404:
             raise NintendoRequestRejectedError(SWITCH_NOTHING_FOUND) from None
-        if status >= 500 or status in (408, 429):
+        if status == 429:
+            raise NintendoRequestRejectedError(sync_messages.SWITCH_THROTTLED) from None
+        if status >= 500 or status == 408:
             raise NintendoRequestRejectedError(SWITCH_UNREACHABLE) from None
         code = _error_code(exc.response)
         if code:
@@ -502,6 +604,7 @@ class MoonReply:
 def mint_moon_token(session_token: str, *, lane: Lane = Lane.INTERACTIVE, timeout: float = 60.0) -> str:
     """A fresh Parental Controls bearer token from the saved session token.
     For callers outside this module (the history probe); never persisted."""
+    new_run()
     return _mint_access_token(session_token, lane=lane, timeout=timeout, return_moon_token=True)
 
 
@@ -514,17 +617,17 @@ def probe_get(
     apart. Read-only; a failed or unreadable reply carries no body. Only the
     status is logged."""
     try:
-        acquire(settings.redis_url, "nintendo_moon", lane=lane, timeout=timeout)
-    except RateLimitTimeout:
-        logger.warning("Nintendo probe waited too long for a request slot")
+        with _call(timeout=timeout) as seen:
+            response = httpx.get(
+                f"{MOON_API_BASE}{path}",
+                params=params,
+                headers={**_MOON_HEADERS, "Authorization": f"Bearer {token}"},
+                timeout=15,
+            )
+            seen.status = response.status_code
+    except (RateLimitTimeout, NintendoRequestRejectedError):
+        logger.warning("Nintendo probe was held back by the request limits")
         return MoonReply(status=None)
-    try:
-        response = httpx.get(
-            f"{MOON_API_BASE}{path}",
-            params=params,
-            headers={**_MOON_HEADERS, "Authorization": f"Bearer {token}"},
-            timeout=15,
-        )
     except httpx.HTTPError as exc:
         logger.warning("Nintendo probe request failed: %s", type(exc).__name__)
         return MoonReply(status=None)
@@ -578,6 +681,7 @@ def fetch_library(
     should say so, not treat it as an error. Background by default: this
     is the per-sync call, run from a Celery task, not while a user waits.
     """
+    new_run()
     token = _mint_access_token(session_token, lane=lane, timeout=timeout, return_moon_token=True)
     devices = _expect_list(_moon_get(token, OWNED_DEVICES_PATH, lane=lane, timeout=timeout), "ownedDevices")
 

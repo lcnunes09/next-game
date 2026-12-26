@@ -218,6 +218,21 @@ def _no_real_rate_limit_wait(request, monkeypatch):
 
 
 @pytest.fixture
+def open_nintendo_calls(monkeypatch):
+    """A working Redis for the shared call rules, which fail closed without one for Nintendo."""
+    pytest.importorskip("lupa")
+    import fakeredis
+    from services import call_guard, call_policy, rate_limiter
+
+    client = fakeredis.FakeStrictRedis(server=fakeredis.FakeServer())
+    wire = lambda url: client if url else None  # noqa: E731
+    for module in (call_policy, call_guard, rate_limiter):
+        monkeypatch.setattr(module, "safe_redis_from_url", wire)
+    monkeypatch.setattr("services.nintendo.settings.redis_url", "redis://fake", raising=False)
+    return client
+
+
+@pytest.fixture
 def db() -> Session:
     """Fresh SQLAlchemy session per test.
     Cleans all table data at setup so isolation is guaranteed even inside

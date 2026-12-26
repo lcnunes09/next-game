@@ -177,6 +177,8 @@ class ConsoleResult:
     listed_oldest: Optional[str] = None
     #: How many monthly asks got a readable 200 answer (with or without play).
     months_answered: int = 0
+    #: How many asks got no answer at all (held back by the call limits, or no reply).
+    unanswered: int = 0
 
 
 def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] = time.sleep) -> ConsoleResult:
@@ -236,6 +238,8 @@ def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] =
         reply = ask(MONTHLY_SUMMARY_PATH, {"year": year, "month": month, "containLatest": "false"})
         summary = summarise_monthly(reply.body)
         result.lines.append(line_for(f"monthly {year}-{month:02d}", reply, summary, with_days=False))
+        if reply.status is None:
+            result.unanswered += 1
         if reply.status == 200 and summary.readable:
             result.months_answered += 1
         if reply.status == 200 and summary.oldest_with_play:
@@ -245,7 +249,7 @@ def probe_console(fetch: Fetch, today: date, *, pause: Callable[[float], None] =
 
 def conclusion(
     found: Optional[str], *, checked_back_to: str, unreadable: int = 0,
-    listed_oldest: Optional[str] = None, months_answered: int = 1,
+    listed_oldest: Optional[str] = None, months_answered: int = 1, unanswered: int = 0,
 ) -> str:
     """One of four outcomes: data found back to a date (and nothing older in
     what was asked), data found but some replies unreadable, no data at all,
@@ -257,14 +261,18 @@ def conclusion(
         seen = f" It gave recent days back to {found}." if found else ""
         return (f"Conclusion: unknown. No monthly ask got a readable answer (refused, missing or no "
                 f"reply), so this check cannot say whether older history exists.{seen}{listed}")
+    if found is None and unanswered and not unreadable:
+        return (f"Conclusion: unknown. {unanswered} asks got no answer (held back by the call limits or "
+                f"no reply), so this check cannot say whether older history exists.{listed}")
     if found is None and unreadable:
         return (f"Conclusion: unknown. {unreadable} replies had a shape this check cannot read, "
                 f"so it cannot say whether Nintendo holds history.{listed}")
     if found is None:
         return f"Conclusion: Nintendo returned no play data in the months asked (back to {checked_back_to}).{listed}"
-    if unreadable:
-        return (f"Conclusion: Nintendo returned data back to {found}, but {unreadable} replies could not "
-                f"be read, so there may be more.{listed}")
+    if unreadable or unanswered:
+        gaps = f"{unreadable} replies could not be read" if unreadable else f"{unanswered} asks got no answer"
+        return (f"Conclusion: Nintendo returned data back to {found}, but {gaps}, "
+                f"so there may be more.{listed}")
     if found[:7] == checked_back_to:
         return (f"Conclusion: Nintendo returned data back to {found}, the oldest month asked, "
                 f"so there may be more.{listed}")
@@ -298,6 +306,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
     found: Optional[str] = None
     listed_oldest: Optional[str] = None
     unreadable = 0
+    unanswered = 0
     months_answered = 0
     consoles = 0
     for session_token in tokens:
@@ -305,7 +314,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
             token = nintendo.mint_moon_token(session_token)
         except nintendo.NintendoAuthenticationError as exc:
             return 1, [_sign_in_failure(exc)]
-        except RateLimitTimeout:
+        except (RateLimitTimeout, nintendo.NintendoRequestRejectedError):
             return 1, [NOT_REACHED]
         owned = nintendo.probe_get(token, nintendo.OWNED_DEVICES_PATH, {})
         if owned.status is None:
@@ -326,6 +335,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
             lines += [f"  {line}" for line in result.lines]
             unreadable += result.unreadable
             months_answered += result.months_answered
+            unanswered += result.unanswered
             if result.found:
                 found = _older(found, result.found)
             if result.listed_oldest:
@@ -336,6 +346,7 @@ def run(db: Session, *, today: Optional[date] = None, pause: Callable[[float], N
     lines.append(conclusion(
         found, checked_back_to=f"{months[-1][0]}-{months[-1][1]:02d}",
         unreadable=unreadable, listed_oldest=listed_oldest, months_answered=months_answered,
+        unanswered=unanswered,
     ))
     return 0, lines
 

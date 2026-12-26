@@ -91,7 +91,7 @@ SERVICES: dict[str, ServiceSpec] = {
 
 #: Services whose spacing this module enforces itself, with a bucket that holds
 #: one call. The others keep the buckets rate_limiter.py already defines.
-GAP_BUCKETED = frozenset({"xbox"})
+GAP_BUCKETED = frozenset({"xbox", "nintendo"})
 
 
 class UnknownService(KeyError):
