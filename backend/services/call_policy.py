@@ -40,6 +40,8 @@ SYNC_CAP = "sync_cap"
 DAILY_CAP = "daily_cap"
 PAUSED = "paused"
 REDIS_UNAVAILABLE = "redis_unavailable"
+THROTTLED = "throttled"
+BREAKER_OPEN = "breaker_open"
 
 #: Day counts live this long, so old days clean themselves up.
 DAY_COUNT_TTL_SECONDS = 3 * 86_400
