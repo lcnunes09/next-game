@@ -7,6 +7,8 @@ Tests cover:
 - fetch_reviews: HTTP call structure, rate-limit error, short review filtering,
   text truncation (mocked HTTP client)
 """
+import json
+
 import pytest
 import respx
 import httpx
@@ -14,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 from services import steam_reviews
 from services.rate_limiter import Lane
-from services.steam_reviews import build_training_pair, SteamRateLimitError, fetch_reviews
+from services.steam_reviews import build_training_pair, SteamRateLimitError, SteamReviewsError, fetch_reviews
 
 # The shared rate limiter's default is neutralized suite-wide by
 # tests/conftest.py's `_no_real_rate_limit_wait` — TestRateLimiting below
@@ -104,126 +106,157 @@ class TestBuildTrainingPair:
 
 # ── fetch_reviews (mocked HTTP) ───────────────────────────────────────────────
 
-REVIEWS_RESPONSE = {
-    "success": 1,
-    "reviews": [
-        {
-            "recommendationid": "111",
-            "review": "This is a really great game with excellent mechanics, fun gameplay, deep lore, and a fantastic story.",
-            "voted_up": True,
-            "votes_helpful": 100,
-            "author": {"playtime_forever": 3600},  # 60 hours
-        },
-        {
-            "recommendationid": "222",
-            "review": "Short",  # will be filtered (< 80 chars)
-            "voted_up": False,
-            "votes_helpful": 5,
-            "author": {"playtime_forever": 60},
-        },
-    ],
-    "query_summary": {"num_reviews": 2},
-    "cursor": None,
-}
+URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
+
+
+def _wrap(reviews, cursor=None, num=None):
+    """The new endpoint nests everything under a top-level "response" key."""
+    body = {
+        "query_summary": {"num_reviews": len(reviews) if num is None else num},
+        "reviews": reviews,
+    }
+    if cursor is not None:
+        body["cursor"] = cursor
+    return {"response": body}
+
+
+def _review(rid="111", text=None, voted_up=True, votes_up=100, minutes=3600):
+    return {
+        "recommendationid": rid,
+        "review": text if text is not None else "A" * 120,
+        "voted_up": voted_up,
+        "votes_up": votes_up,
+        "author": {"playtime_forever": minutes},
+    }
+
+
+REVIEWS_RESPONSE = _wrap([_review("111"), _review("222", text="Short")])
 
 
 @pytest.mark.asyncio
 class TestFetchReviews:
     async def test_fetches_reviews_successfully(self):
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(200, json=REVIEWS_RESPONSE)
-            )
+            respx.get(URL).mock(return_value=httpx.Response(200, json=REVIEWS_RESPONSE))
             results = await fetch_reviews(570, num=10)
-        # Only long reviews should be included (short filtered out)
-        assert len(results) == 1
+        assert len(results) == 1  # the short one is filtered out
         assert results[0]["review_id"] == "111"
+        assert results[0]["voted_up"] is True
+        assert results[0]["votes_helpful"] == 100  # stored from votes_up
+        assert results[0]["author_playtime_hours"] == 60.0
+
+    async def test_sends_appid_and_options_in_input_json(self):
+        with respx.mock:
+            route = respx.get(URL).mock(return_value=httpx.Response(200, json=REVIEWS_RESPONSE))
+            await fetch_reviews(570, num=10)
+        sent = json.loads(route.calls[0].request.url.params["input_json"])
+        assert sent["appid"] == 570
+        assert sent["languages"] == ["english"]
+        assert sent["cursor"] == "*"
+        assert sent["num_per_page"] == 10
+
+    async def test_missing_vote_field_defaults_to_zero(self):
+        review = _review()
+        del review["votes_up"]
+        with respx.mock:
+            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([review])))
+            results = await fetch_reviews(570)
+        assert results[0]["votes_helpful"] == 0
+
+    async def test_follows_the_cursor_to_the_next_page(self):
+        pages = [
+            httpx.Response(200, json=_wrap([_review("1")], cursor="next")),
+            httpx.Response(200, json=_wrap([_review("2")], cursor="next2")),
+            httpx.Response(200, json=_wrap([])),
+        ]
+        with respx.mock:
+            route = respx.get(URL).mock(side_effect=pages)
+            results = await fetch_reviews(570, num=5)
+        assert [r["review_id"] for r in results] == ["1", "2"]
+        second = json.loads(route.calls[1].request.url.params["input_json"])
+        assert second["cursor"] == "next"
 
     async def test_short_reviews_filtered_out(self):
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/999").mock(
-                return_value=httpx.Response(200, json={
-                    "reviews": [
-                        {"recommendationid": "x", "review": "Too short", "voted_up": True, "votes_helpful": 1, "author": {"playtime_forever": 0}},
-                    ],
-                    "query_summary": {"num_reviews": 1},
-                    "cursor": None,
-                })
-            )
+            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([_review(text="Too short")])))
             results = await fetch_reviews(999)
         assert results == []
 
     async def test_rate_limit_raises_exception(self):
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(429)
-            )
+            respx.get(URL).mock(return_value=httpx.Response(429))
             with pytest.raises(SteamRateLimitError):
                 await fetch_reviews(570)
 
     async def test_review_text_capped_at_3000_chars(self):
-        long_text = "A" * 4000
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(200, json={
-                    "reviews": [
-                        {"recommendationid": "z", "review": long_text, "voted_up": True, "votes_helpful": 10, "author": {"playtime_forever": 600}},
-                    ],
-                    "query_summary": {"num_reviews": 1},
-                    "cursor": None,
-                })
-            )
+            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([_review(text="A" * 4000)])))
             results = await fetch_reviews(570)
         assert len(results[0]["review_text"]) == 3000
 
     async def test_playtime_converted_from_minutes(self):
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(200, json={
-                    "reviews": [
-                        {
-                            "recommendationid": "p",
-                            "review": "A" * 100,
-                            "voted_up": True,
-                            "votes_helpful": 1,
-                            "author": {"playtime_forever": 120},  # 120 minutes = 2 hours
-                        }
-                    ],
-                    "query_summary": {"num_reviews": 1},
-                    "cursor": None,
-                })
-            )
+            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([_review(minutes=120)])))
             results = await fetch_reviews(570)
         assert results[0]["author_playtime_hours"] == 2.0
 
     async def test_empty_reviews_response_returns_empty_list(self):
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(200, json={
-                    "reviews": [],
-                    "query_summary": {"num_reviews": 0},
-                    "cursor": None,
-                })
-            )
+            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([])))
             results = await fetch_reviews(570)
         assert results == []
+
+    async def test_a_game_with_no_reviews_key_is_a_genuine_empty_result(self):
+        """Valve's JSON omits empty lists, so a missing key is "no reviews"."""
+        with respx.mock:
+            respx.get(URL).mock(return_value=httpx.Response(200, json={"response": {"query_summary": {"num_reviews": 0}}}))
+            assert await fetch_reviews(570) == []
+
+
+@pytest.mark.asyncio
+class TestFailuresAreNotEmptyResults:
+    """A failed call must raise, so callers never record it as "no reviews"
+    (that is what marked games exhausted when the old endpoint was retired)."""
+
+    @pytest.mark.parametrize("response", [
+        httpx.Response(302, headers={"location": "https://store.steampowered.com/"}),
+        httpx.Response(500),
+        httpx.Response(403),
+        httpx.Response(200, text="<html>not json</html>", headers={"content-type": "text/html"}),
+        httpx.Response(200, json=["unexpected"]),
+    ])
+    async def test_raises_steam_reviews_error(self, response):
+        with respx.mock:
+            respx.get(URL).mock(return_value=response)
+            with pytest.raises(SteamReviewsError):
+                await fetch_reviews(570)
+
+    async def test_a_network_error_raises_steam_reviews_error(self):
+        with respx.mock:
+            respx.get(URL).mock(side_effect=httpx.ConnectError("down"))
+            with pytest.raises(SteamReviewsError):
+                await fetch_reviews(570)
+
+    async def test_a_failure_on_a_later_page_raises_instead_of_returning_partial(self):
+        pages = [httpx.Response(200, json=_wrap([_review("1")], cursor="next")), httpx.Response(500)]
+        with respx.mock:
+            respx.get(URL).mock(side_effect=pages)
+            with pytest.raises(SteamReviewsError):
+                await fetch_reviews(570, num=5)
 
 
 @pytest.mark.asyncio
 class TestRateLimiting:
     """
-    store.steampowered.com serves both reviews and storesearch/SteamSpy tag
-    lookups (via game_features.py) — they must share one budget, not race
-    two independent throttles against the same real host.
+    The reviews call shares the steam_store budget with storesearch/SteamSpy
+    tag lookups, so it must not race an independent throttle.
     """
 
     async def test_acquires_the_steam_store_bucket_before_each_page(self, monkeypatch):
         acquire_mock = AsyncMock(return_value=None)
         monkeypatch.setattr(steam_reviews, "acquire_async", acquire_mock)
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(200, json=REVIEWS_RESPONSE)
-            )
+            respx.get(URL).mock(return_value=httpx.Response(200, json=REVIEWS_RESPONSE))
             await fetch_reviews(570, num=10, lane=Lane.INTERACTIVE)
 
         acquire_mock.assert_awaited_once()
@@ -235,9 +268,7 @@ class TestRateLimiting:
         calls = []
         monkeypatch.setattr(steam_reviews, "penalize", lambda *a, **k: calls.append((a, k)))
         with respx.mock:
-            respx.get("https://store.steampowered.com/appreviews/570").mock(
-                return_value=httpx.Response(429)
-            )
+            respx.get(URL).mock(return_value=httpx.Response(429))
             with pytest.raises(SteamRateLimitError):
                 await fetch_reviews(570)
 

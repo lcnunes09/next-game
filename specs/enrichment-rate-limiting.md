@@ -115,7 +115,7 @@ actually enforced across processes instead of per-process):
 |---|---|---|---|---|---|
 | `igdb` | `api.igdb.com` | 3.5 | 4 | 1 | Documented 4 req/s; `rate < capacity` so no 1s window exceeds it |
 | `hltb` | `howlongtobeat.com` | 0.5 | 2 | 1 | Matches today's `time.sleep(2)` in the hourly task |
-| `steam_store` | `store.steampowered.com` | 0.6 | 2 | 1 | Commonly cited community limit is ~200 req / 5 min; 0.6/s = 180 per 5 min. Was 0.7 (210 per 5 min, over that figure) until Phase 6 |
+| `steam_store` | `store.steampowered.com` | 0.6 | 2 | 1 | Commonly cited community limit is ~200 req / 5 min; 0.6/s = 180 per 5 min. Was 0.7 (210 per 5 min, over that figure) until Phase 6. Steam reviews now call `api.steampowered.com/IUserReviewsService/GetAppReviews` (the old store endpoint was retired) but still draw from this bucket, the stricter of the two, so the shared budget with storesearch is unchanged. A non-429 failure raises `SteamReviewsError` and never marks a game `reviews_exhausted_at` |
 | `steamspy` | `steamspy.com` | 1.0 | 2 | 1 | Matches today's `_MIN_REQUEST_INTERVAL_SECONDS`, now cross-process |
 | `steam_web` | `api.steampowered.com` | 1.0 | 5 | 2 | Added in Phase 6. Steam's Web API terms cap a key at 100,000 calls/day; 1.0/s run flat out all day is 86,400, so the bucket can never exceed the daily quota. Per-second burst limits are undocumented |
 

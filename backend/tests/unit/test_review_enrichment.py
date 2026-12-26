@@ -1,0 +1,53 @@
+"""run_review_enrichment: a failed Steam call must never mark a game
+"exhausted" (a permanent "Steam has no more reviews" flag). Only a clean reply
+with fewer reviews than the target may set it."""
+from unittest.mock import patch
+
+from services.steam_reviews import SteamReviewsError
+from tasks.sync_tasks import run_review_enrichment, REVIEWS_PER_GAME_TARGET
+from tests.conftest import make_user, make_game, make_user_game
+
+
+def _library_game(db, appid):
+    user = make_user(db)
+    game = make_game(db, steam_appid=appid, name=f"Game {appid}")
+    make_user_game(db, user, game, playtime_minutes=60)
+    return game
+
+
+def _run(db, fetch):
+    with patch("services.steam_reviews.fetch_reviews", new=lambda *a, **k: fetch(*a, **k)), \
+         patch("tasks.sync_tasks.run_async", side_effect=lambda value: value):
+        return run_review_enrichment(db)
+
+
+def test_a_failed_call_leaves_the_game_unmarked(db):
+    game = _library_game(db, 10)
+
+    def boom(*a, **k):
+        raise SteamReviewsError("endpoint gone")
+
+    _run(db, boom)
+    db.refresh(game)
+    assert game.reviews_exhausted_at is None
+
+
+def test_a_clean_empty_reply_marks_the_game_exhausted(db):
+    game = _library_game(db, 10)
+    _run(db, lambda *a, **k: [])
+    db.refresh(game)
+    assert game.reviews_exhausted_at is not None
+
+
+def test_repeated_failures_stop_the_batch_early(db):
+    user = make_user(db)
+    for appid in range(1, 8):
+        make_user_game(db, user, make_game(db, steam_appid=appid, name=f"G{appid}"), playtime_minutes=60)
+    calls = []
+
+    def boom(appid, **k):
+        calls.append(appid)
+        raise SteamReviewsError("down")
+
+    _run(db, boom)
+    assert len(calls) == 3  # gives up after three in a row, does not hammer Steam
