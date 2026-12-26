@@ -16,8 +16,13 @@ def _library_game(db, appid):
 
 
 def _run(db, fetch):
-    with patch("services.steam_reviews.fetch_reviews", new=lambda *a, **k: fetch(*a, **k)), \
-         patch("tasks.sync_tasks.run_async", side_effect=lambda value: value):
+    """Run one batch with fetch_reviews replaced by a plain function. It is
+    wrapped as a coroutine so the task's own run_async drives it for real
+    (other tests replace run_async globally, so it is not patched here)."""
+    async def fake(*a, **k):
+        return fetch(*a, **k)
+
+    with patch("services.steam_reviews.fetch_reviews", new=fake):
         return run_review_enrichment(db)
 
 

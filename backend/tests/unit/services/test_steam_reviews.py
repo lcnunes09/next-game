@@ -109,7 +109,7 @@ class TestBuildTrainingPair:
 URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
 
 
-def _wrap(reviews, cursor=None, num=None):
+def _wrap(reviews, cursor="next-page-token", num=None):
     """The new endpoint nests everything under a top-level "response" key."""
     body = {
         "query_summary": {"num_reviews": len(reviews) if num is None else num},
@@ -130,6 +130,11 @@ def _review(rid="111", text=None, voted_up=True, votes_up=100, minutes=3600):
     }
 
 
+def _serve(url, first, *, extra=()):
+    """First page, then an empty page (how Steam ends a listing)."""
+    return respx.get(url).mock(side_effect=[first, *extra, httpx.Response(200, json=_wrap([]))])
+
+
 REVIEWS_RESPONSE = _wrap([_review("111"), _review("222", text="Short")])
 
 
@@ -137,7 +142,7 @@ REVIEWS_RESPONSE = _wrap([_review("111"), _review("222", text="Short")])
 class TestFetchReviews:
     async def test_fetches_reviews_successfully(self):
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=REVIEWS_RESPONSE))
+            _serve(URL, httpx.Response(200, json=REVIEWS_RESPONSE))
             results = await fetch_reviews(570, num=10)
         assert len(results) == 1  # the short one is filtered out
         assert results[0]["review_id"] == "111"
@@ -147,7 +152,7 @@ class TestFetchReviews:
 
     async def test_sends_appid_and_options_in_input_json(self):
         with respx.mock:
-            route = respx.get(URL).mock(return_value=httpx.Response(200, json=REVIEWS_RESPONSE))
+            route = _serve(URL, httpx.Response(200, json=REVIEWS_RESPONSE))
             await fetch_reviews(570, num=10)
         sent = json.loads(route.calls[0].request.url.params["input_json"])
         assert sent["appid"] == 570
@@ -159,7 +164,7 @@ class TestFetchReviews:
         review = _review()
         del review["votes_up"]
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([review])))
+            _serve(URL, httpx.Response(200, json=_wrap([review])))
             results = await fetch_reviews(570)
         assert results[0]["votes_helpful"] == 0
 
@@ -176,9 +181,38 @@ class TestFetchReviews:
         second = json.loads(route.calls[1].request.url.params["input_json"])
         assert second["cursor"] == "next"
 
+    async def test_reads_the_cursor_inside_response_after_the_reviews(self):
+        """Real shape: {"response": {"query_summary":..., "reviews": [...], "cursor": ..., "day_range_used": ..., "total_matching": ...}}"""
+        body = {"response": {
+            "query_summary": {"num_reviews": 1},
+            "reviews": [_review("1")],
+            "cursor": "made-up-token==",
+            "day_range_used": 30,
+            "total_matching": 845,
+        }}
+        with respx.mock:
+            route = _serve(URL, httpx.Response(200, json=body))
+            await fetch_reviews(570, num=5)
+        second = json.loads(route.calls[1].request.url.params["input_json"])
+        assert second["cursor"] == "made-up-token=="
+
+    async def test_a_non_empty_page_without_a_cursor_raises_not_empty(self):
+        body = {"response": {"query_summary": {"num_reviews": 1}, "reviews": [_review("1", text="Short")]}}
+        with respx.mock:
+            respx.get(URL).mock(return_value=httpx.Response(200, json=body))
+            with pytest.raises(SteamReviewsError):
+                await fetch_reviews(570)
+
+    async def test_a_repeated_cursor_raises_instead_of_looping(self):
+        page = httpx.Response(200, json=_wrap([_review("1")], cursor="*"))
+        with respx.mock:
+            respx.get(URL).mock(return_value=page)
+            with pytest.raises(SteamReviewsError):
+                await fetch_reviews(570, num=5)
+
     async def test_short_reviews_filtered_out(self):
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([_review(text="Too short")])))
+            _serve(URL, httpx.Response(200, json=_wrap([_review(text="Too short")])))
             results = await fetch_reviews(999)
         assert results == []
 
@@ -190,19 +224,19 @@ class TestFetchReviews:
 
     async def test_review_text_capped_at_3000_chars(self):
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([_review(text="A" * 4000)])))
+            _serve(URL, httpx.Response(200, json=_wrap([_review(text="A" * 4000)])))
             results = await fetch_reviews(570)
         assert len(results[0]["review_text"]) == 3000
 
     async def test_playtime_converted_from_minutes(self):
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([_review(minutes=120)])))
+            _serve(URL, httpx.Response(200, json=_wrap([_review(minutes=120)])))
             results = await fetch_reviews(570)
         assert results[0]["author_playtime_hours"] == 2.0
 
     async def test_empty_reviews_response_returns_empty_list(self):
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=_wrap([])))
+            _serve(URL, httpx.Response(200, json=_wrap([])))
             results = await fetch_reviews(570)
         assert results == []
 
@@ -256,10 +290,10 @@ class TestRateLimiting:
         acquire_mock = AsyncMock(return_value=None)
         monkeypatch.setattr(steam_reviews, "acquire_async", acquire_mock)
         with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(200, json=REVIEWS_RESPONSE))
+            _serve(URL, httpx.Response(200, json=REVIEWS_RESPONSE))
             await fetch_reviews(570, num=10, lane=Lane.INTERACTIVE)
 
-        acquire_mock.assert_awaited_once()
+        assert acquire_mock.await_count == 2  # one per page: the reviews, then the empty last page
         args, kwargs = acquire_mock.call_args
         assert args[1] == "steam_store"
         assert kwargs["lane"] is Lane.INTERACTIVE

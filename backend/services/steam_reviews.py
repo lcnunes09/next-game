@@ -115,9 +115,15 @@ async def fetch_reviews(
                 if len(reviews) >= num:
                     break
 
-            new_cursor = body.get("cursor") or data.get("cursor")
-            if not new_cursor or new_cursor == cursor or not (body.get("query_summary") or {}).get("num_reviews", 1):
+            if len(reviews) >= num:
                 break
+            # Steam sends the next-page cursor inside "response", also on the
+            # last page. A non-empty page without a usable new cursor is not
+            # a clean "no more reviews" (that is an empty page), so fail
+            # instead of letting the caller mark the game exhausted.
+            new_cursor = body.get("cursor")
+            if not new_cursor or new_cursor == cursor:
+                raise SteamReviewsError(f"No next-page cursor in the Steam reply for appid {steam_appid}")
             cursor = new_cursor
 
     return reviews
