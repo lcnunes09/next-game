@@ -42,7 +42,7 @@ class TestTheString:
 
     @pytest.mark.parametrize("bad", [
         "not a url", "ftp://example.com/x", "https://user:secret@example.com/x",
-        "https://example.com/x\\r\\nX-Evil: 1", "https://exa mple.com", "https://example.com/(x)", "",
+        "https://example.com/x\r\nX-Evil: 1", "https://example.com/x\nX-Evil: 1", "https://exa mple.com", "https://example.com/(x)", "",
     ])
     def test_an_unusable_url_falls_back_to_the_default(self, monkeypatch, bad):
         monkeypatch.setenv("NG_CALLS_USER_AGENT_URL", bad)
@@ -64,8 +64,19 @@ class TestTheString:
                 assert private.lower() not in agent
 
     def test_the_version_matches_the_app_version(self):
-        package = json.loads((pathlib.Path(__file__).parents[4] / "frontend" / "package.json").read_text())
-        assert http_identity.APP_VERSION == package["version"]
+        package_file = pathlib.Path(__file__).parents[4] / "frontend" / "package.json"
+        if not package_file.exists():
+            pytest.skip("needs a full checkout: frontend/package.json is not in the backend container")
+        package = json.loads(package_file.read_text())
+        assert http_identity.APP_VERSION == package["version"], (
+            "services/http_identity.py APP_VERSION must equal the version in frontend/package.json; "
+            "change both together when the version changes"
+        )
+
+    def test_the_api_reports_the_same_version(self):
+        from main import app
+
+        assert app.version == http_identity.APP_VERSION
 
 
 class TestRoutesThatNeedTheirOwnString:
@@ -122,6 +133,18 @@ class TestClientsSendIt:
         with patch("api.steam.acquire_async", new=AsyncMock()):
             await steam._steam_get("https://api.steampowered.com/x", {})
         assert route.calls.last.request.headers["user-agent"] == http_identity.user_agent()
+
+    @respx.mock
+    def test_the_playstation_plus_catalogue_call(self):
+        from services import ps_plus_sync
+
+        route = respx.get(url__regex=r"https://web\.np\.playstation\.com/api/graphql/v1/op.*").mock(
+            return_value=httpx.Response(200, json={"data": {"purchasedTitlesRetrieve": {"games": [], "pageInfo": {"isLast": True}}}}))
+        with patch("services.ps_plus_sync.psn_rate_limit.before_request", return_value=MagicMock()), \
+                patch("services.ps_plus_sync.psn_rate_limit.record"), patch("services.ps_plus_sync.call_guard.end_call"):
+            ps_plus_sync._fetch_page("token", 0)
+        assert route.calls.last.request.headers["user-agent"] == http_identity.user_agent()
+        assert route.calls.last.request.headers["authorization"] == "Bearer token"
 
     @respx.mock
     def test_storefront_and_steamspy_lookups(self):

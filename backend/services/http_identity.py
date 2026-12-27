@@ -6,9 +6,12 @@ reached, which is what a service operator needs to get in touch instead of block
 nothing about the person running the app. The URL is `NG_CALLS_USER_AGENT_URL`; the default is
 this project's repository, and a fork should point it at its own.
 
-Two routes keep the string they need: Nintendo's sign-in and parental-control calls must look
-like the official app (see the note beside its headers in services/nintendo.py), and PlayStation
-requests are sent by the PSNAWP library with its own. See specs/platform-call-safety.md.
+Some requests keep the string they need or the library's own: Nintendo's sign-in and
+parental-control calls must look like the official app (see the note beside its headers in
+services/nintendo.py); the PSNAWP library builds its own requests to PlayStation; the Xbox
+sign-in and token-refresh calls are made by xbox-webapi's own session. The PlayStation Plus
+catalogue call and every other call this app builds itself send this one. See
+specs/platform-call-safety.md.
 """
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ SETTING = "NG_CALLS_USER_AGENT_URL"
 DEFAULT_URL = "https://github.com/lcnunes09/next-game"
 
 # http(s), a host, no credentials, no whitespace or parentheses (it sits inside "(+...)").
-_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~!$&'*+,;=:@%/-]*)?$")
+_URL = re.compile(r"https?://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~!$&'*+,;=:@%/-]*)?")
 
 _warned: set[str] = set()
 
@@ -33,7 +36,7 @@ def _repository_url() -> str:
     if raw is None:
         return DEFAULT_URL
     value = raw.strip()
-    if _URL.match(value):
+    if _URL.fullmatch(value):
         return value
     if SETTING not in _warned:
         _warned.add(SETTING)

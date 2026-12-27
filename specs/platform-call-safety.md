@@ -368,10 +368,12 @@ as one with a login, spaces or a non-http scheme, falls back to the default with
 sent by IGDB (queries and the token request), the Steam Web API, the Steam storefront, SteamSpy and
 review calls, Xbox (added to every guarded session request) and HowLongToBeat (the library keeps one
 class-level string for all its requests; it is replaced with this one, and a library version without
-it is left alone). Two routes are documented exceptions: Nintendo, which only answers a caller that
-looks like the official app, and PlayStation, whose requests the PSNAWP library builds with its own.
-The version constant must equal the one in `frontend/package.json`; a test fails when a release changes
-one and not the other. Other requests (Game Pass catalogue, image checks, embeddings) are not
+it is left alone). Documented exceptions: Nintendo, which only answers a caller that looks like the official app;
+PlayStation requests that the PSNAWP library builds with its own string (the PlayStation Plus
+catalogue call is built here and sends ours); and the Xbox sign-in, token-refresh and linking
+calls, which xbox-webapi's own session makes against Microsoft sign-in hosts.
+The version constant must equal the one in `frontend/package.json` (and is the API's reported version);
+a test fails when a release changes one and not the other, and skips when `frontend/` is not present. Other requests (Game Pass catalogue, image checks, embeddings) are not
 platform calls and are unchanged.
 
 ### Phase 7 — Visibility and docs
