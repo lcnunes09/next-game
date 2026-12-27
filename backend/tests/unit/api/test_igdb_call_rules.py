@@ -13,6 +13,7 @@ import respx
 
 from api.igdb import IGDB_API_BASE, IgdbUnavailable, igdb_query
 from services import call_policy, rate_limiter
+from tests import task_source
 
 URL = f"{IGDB_API_BASE}/games"
 ROWS = [{"id": 1, "name": "Phantasy Star"}]
@@ -157,23 +158,10 @@ BULK_TASKS = [
 ]
 
 
-def _task_function(name):
-    """The task's source, read from the file: the test setup replaces Celery with a stub, so
-    the decorated task cannot be called here."""
-    import ast
-    import pathlib
-
-    tree = ast.parse((pathlib.Path(__file__).parents[3] / "tasks" / "sync_tasks.py").read_text())
-    return next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
-
-
 class TestBulkRuns:
     @pytest.mark.parametrize("name", BULK_TASKS)
     def test_each_bulk_task_runs_inside_one_allowance(self, name):
-        import ast
-
-        decorators = [ast.unparse(d) for d in _task_function(name).decorator_list]
-        assert "call_policy.in_metadata_run" in decorators, f"{name} lost its @call_policy.in_metadata_run"
+        assert "call_policy.in_metadata_run" in task_source.decorators(name), f"{name} lost its @call_policy.in_metadata_run"
 
     def test_a_bulk_task_shares_one_allowance_and_a_plain_call_does_not(self):
         seen = []
@@ -211,11 +199,5 @@ class TestBulkRuns:
         "ingest_master_database_task",
     ])
     def test_an_ingest_that_is_held_back_ends_without_retrying(self, name):
-        import ast
-
-        handlers = [
-            ast.unparse(h.type)
-            for node in ast.walk(_task_function(name)) if isinstance(node, ast.Try)
-            for h in node.handlers if h.type is not None
-        ]
+        handlers = task_source.handler_types(name)
         assert handlers.index("call_policy.HeldBack") < handlers.index("Exception")
