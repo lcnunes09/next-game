@@ -44,6 +44,7 @@ PAUSED = "paused"
 REDIS_UNAVAILABLE = "redis_unavailable"
 THROTTLED = "throttled"
 BREAKER_OPEN = "breaker_open"
+FAILED = "failed"  # server errors or dropped connections used up the attempts
 
 #: Day counts live this long, so old days clean themselves up.
 DAY_COUNT_TTL_SECONDS = 3 * 86_400

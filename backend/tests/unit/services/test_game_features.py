@@ -22,6 +22,12 @@ from services.game_features import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_real_retry_wait(monkeypatch):
+    """A retry waits for its backoff; nothing here waits for real."""
+    monkeypatch.setattr("services.store_calls._sleep", lambda seconds: None)
+
+
 class TestRateLimitBuckets:
     """
     extract_steam_tags and resolve_steam_appid_by_name share a host
@@ -33,7 +39,7 @@ class TestRateLimitBuckets:
 
     def test_extract_steam_tags_acquires_the_steamspy_bucket(self, monkeypatch):
         calls = []
-        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: calls.append((a, k)))
+        monkeypatch.setattr("services.store_calls.acquire", lambda *a, **k: calls.append((a, k)))
         with respx.mock:
             respx.get("https://steamspy.com/api.php").mock(
                 return_value=httpx.Response(200, json={"tags": {"Roguelike": 10}})
@@ -47,7 +53,7 @@ class TestRateLimitBuckets:
 
     def test_resolve_steam_appid_by_name_acquires_the_steam_store_bucket(self, monkeypatch):
         calls = []
-        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: calls.append((a, k)))
+        monkeypatch.setattr("services.store_calls.acquire", lambda *a, **k: calls.append((a, k)))
         with respx.mock:
             respx.get("https://store.steampowered.com/api/storesearch").mock(
                 return_value=httpx.Response(200, json={"items": []})
@@ -67,7 +73,7 @@ class TestRateLimitBuckets:
         """
         def _raise(*a, **k):
             raise RateLimitTimeout("no budget")
-        monkeypatch.setattr(game_features, "acquire", _raise)
+        monkeypatch.setattr("services.store_calls.acquire", _raise)
 
         with pytest.raises(RateLimitTimeout):
             extract_steam_tags(1245620)
@@ -75,7 +81,7 @@ class TestRateLimitBuckets:
     def test_resolve_steam_appid_by_name_reraises_rate_limit_timeout(self, monkeypatch):
         def _raise(*a, **k):
             raise RateLimitTimeout("no budget")
-        monkeypatch.setattr(game_features, "acquire", _raise)
+        monkeypatch.setattr("services.store_calls.acquire", _raise)
 
         with pytest.raises(RateLimitTimeout):
             resolve_steam_appid_by_name("Some Game")
@@ -84,7 +90,7 @@ class TestRateLimitBuckets:
         """Same host as storesearch above — must draw from the same
         shared bucket, not an independent one."""
         calls = []
-        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: calls.append((a, k)))
+        monkeypatch.setattr("services.store_calls.acquire", lambda *a, **k: calls.append((a, k)))
         with respx.mock:
             respx.get("https://store.steampowered.com/api/appdetails").mock(
                 return_value=httpx.Response(200, json={"1245620": {"success": False}})
@@ -131,17 +137,18 @@ class TestExtractSteamTags:
             tags = extract_steam_tags(1245620)
         assert tags is None
 
-    def test_returns_none_on_http_error(self):
+    def test_a_missing_game_is_none(self):
         with respx.mock:
-            respx.get("https://steamspy.com/api.php").mock(return_value=httpx.Response(500))
+            respx.get("https://steamspy.com/api.php").mock(return_value=httpx.Response(404))
             tags = extract_steam_tags(1245620)
         assert tags is None
 
-    def test_returns_none_on_network_failure(self):
+    def test_a_failing_service_is_held_back_not_none(self):
+        # None is stored as "checked, no tags"; a failure must leave the game unchecked.
         with respx.mock:
             respx.get("https://steamspy.com/api.php").mock(side_effect=httpx.ConnectError("down"))
-            tags = extract_steam_tags(1245620)
-        assert tags is None
+            with pytest.raises(RateLimitTimeout):
+                extract_steam_tags(1245620)
 
 
 class TestPopularityScore:
@@ -337,13 +344,13 @@ class TestResolveSteamAppidByName:
             appid = resolve_steam_appid_by_name("A Game That Doesn't Exist")
         assert appid is None
 
-    def test_returns_none_on_network_failure(self):
+    def test_a_failing_service_is_held_back_not_none(self):
         with respx.mock:
             respx.get("https://store.steampowered.com/api/storesearch").mock(
                 side_effect=httpx.ConnectError("down")
             )
-            appid = resolve_steam_appid_by_name("Elden Ring")
-        assert appid is None
+            with pytest.raises(RateLimitTimeout):
+                resolve_steam_appid_by_name("Elden Ring")
 
 
 class TestFetchSteamAppdetails:
@@ -386,16 +393,16 @@ class TestFetchSteamAppdetails:
             details = fetch_steam_appdetails(1245620)
         assert details is None
 
-    def test_returns_none_on_network_failure(self):
+    def test_a_failing_service_is_held_back_not_none(self):
         with respx.mock:
             respx.get("https://store.steampowered.com/api/appdetails").mock(
                 side_effect=httpx.ConnectError("down")
             )
-            details = fetch_steam_appdetails(1245620)
-        assert details is None
+            with pytest.raises(RateLimitTimeout):
+                fetch_steam_appdetails(1245620)
 
     def test_reraises_rate_limit_timeout_instead_of_swallowing_it(self, monkeypatch):
-        monkeypatch.setattr(game_features, "acquire", lambda *a, **k: (_ for _ in ()).throw(RateLimitTimeout()))
+        monkeypatch.setattr("services.store_calls.acquire", lambda *a, **k: (_ for _ in ()).throw(RateLimitTimeout()))
         with pytest.raises(RateLimitTimeout):
             fetch_steam_appdetails(1245620)
 
@@ -465,7 +472,7 @@ class TestEnrichGameFeatures:
 
         def _raise(*a, **k):
             raise RateLimitTimeout("no budget")
-        monkeypatch.setattr(game_features, "acquire", _raise)
+        monkeypatch.setattr("services.store_calls.acquire", _raise)
 
         with pytest.raises(RateLimitTimeout):
             enrich_game_features(game, db)

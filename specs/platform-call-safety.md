@@ -342,6 +342,19 @@ exception: a failure there still reads as "no game found", is never stamped and 
 The enrich, enrich-all and manual-match routes answer 502 for an outage and 503 for a held-back
 call; enrich-all returns what it gathered. A held-back search is a `HeldBack` like IGDB's.
 
+**Built (Steam storefront, SteamSpy and reviews)**: the storefront search, app details and review
+requests (`steam_store`) and the SteamSpy tag lookup (`steamspy`) go through `services/store_calls.py`.
+The service's own bucket still paces each attempt and keeps room for a person waiting (one attempt);
+the shared guard adds the caps, Retry-After, backoff, rests and the breaker. The three storefront
+calls share one daily count. A call the policy holds back raises `HeldBack`, so the existing callers
+stop and leave the game unstamped. A lookup that keeps failing (server errors, dropped connections)
+is held back too instead of returning "nothing found": before, a SteamSpy outage was stored as "checked,
+no tags" and the game was never asked again. A missing game (404) is still an answer. A review call
+that keeps failing is a failed call for that game (`SteamReviewsError`). The 429 handling of the review
+fetch and the dataset pull is replaced by the shared rules, so `SteamRateLimitError` is removed. The
+Steam feature, review and dataset-pull jobs each run inside one allowance. Enrichment keeps its
+existing order of work; resuming by oldest "enriched at" is not changed here.
+
 ### Phase 6 — User-Agent
 `services/http_identity.py` used by IGDB, HLTB, Steam and Xbox session headers;
 the repository URL is a setting. Nintendo (and PSN if it is set inside the
@@ -388,4 +401,5 @@ Each has a recommendation in plain words.
 | 2026-12-26 | Phase 4c: Steam Web calls on the shared rules; stops keep playtime and skip achievements | Claude |
 | 2026-12-27 | Phase 5a: IGDB requests on the shared rules; a persistent server error is no longer read as "no matches" | Claude |
 | 2026-12-27 | Phase 5b: HowLongToBeat searches on the shared rules, counted as the requests they make; a failed search is no longer read as "not listed" | Claude |
+| 2026-12-27 | Phase 5c: Steam storefront, SteamSpy and review calls on the shared rules; an outage is no longer stored as "no tags" | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |

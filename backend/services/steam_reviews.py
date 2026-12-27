@@ -12,21 +12,14 @@ import logging
 import httpx
 
 from config import get_settings
-from services.rate_limiter import acquire_async, penalize, Lane, RateLimitTimeout
+from services import call_guard, store_calls
+from services.rate_limiter import Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
 _STEAM_REVIEWS_URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
 _MAX_REVIEWS_PER_GAME = 30 # enough for solid training signal without over-fetching
-#: Backoff applied to the whole steam_store bucket after a 429 — every
-#: process sharing that bucket backs off together, not just this caller.
-_RATE_LIMIT_PENALTY_SECONDS = 30
-
-
-class SteamRateLimitError(Exception):
-    """Steam returned 429 or similar — caller should back off."""
-
 
 class SteamReviewsError(Exception):
     """The reviews call failed (HTTP error, redirect, network, or a reply that
@@ -48,13 +41,12 @@ async def fetch_reviews(
       review_id, review_text, voted_up, votes_helpful, author_playtime_hours
     (votes_helpful holds Steam's votes_up count, 0 when absent).
 
-    Raises SteamRateLimitError when Steam returns 429 so callers can
-    distinguish a transient failure from a game that genuinely has no reviews.
-    Raises SteamReviewsError on any other failure, for the same reason.
-    Raises RateLimitTimeout (propagated, not caught) when no steam_store
-    budget frees up — this host is shared with storesearch/SteamSpy tag
-    lookups, so a caller looping over many games should stop rather than
-    keep asking a bucket every other caller is also waiting on.
+    Raises SteamReviewsError on a failed call, so callers can tell it from a game
+    that genuinely has no reviews.
+    Raises RateLimitTimeout (propagated, not caught) when the call is held back:
+    no steam_store budget frees up, a cap is spent, or Steam keeps answering with
+    slow-downs (`HeldBack`). The service is shared with the storefront lookups, so
+    a caller looping over many games should stop rather than keep asking.
     """
     reviews = []
     cursor = "*"
@@ -70,17 +62,14 @@ async def fetch_reviews(
                 "num_per_page": min(num, 100),
                 "cursor": cursor,
             }
-            await acquire_async(settings.redis_url, "steam_store", lane=lane)
             try:
-                resp = await client.get(_STEAM_REVIEWS_URL, params={"input_json": json.dumps(input_json)})
-                if resp.status_code == 429:
-                    penalize(settings.redis_url, "steam_store", _RATE_LIMIT_PENALTY_SECONDS)
-                    raise SteamRateLimitError(f"Rate-limited by Steam for appid {steam_appid}")
+                resp = await store_calls.get_async(
+                    "steam_store", _STEAM_REVIEWS_URL,
+                    params={"input_json": json.dumps(input_json)}, client=client, lane=lane,
+                )
                 resp.raise_for_status()
                 data = resp.json()
-            except SteamRateLimitError:
-                raise
-            except (httpx.HTTPError, ValueError) as exc:
+            except (call_guard.CallFailed, httpx.HTTPError, ValueError) as exc:
                 logger.warning("Failed to fetch reviews for appid %s: %s", steam_appid, exc)
                 raise SteamReviewsError(f"Steam reviews call failed for appid {steam_appid}: {exc}") from exc
 

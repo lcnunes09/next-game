@@ -26,8 +26,9 @@ from api.deps import current_steam_id, current_user
 from api.igdb import apply_manual_igdb_match, IgdbUrlError
 from models import User, Game, UserGame, GameReview
 from schemas import GameRead
+from services import call_policy
 from services.rate_limiter import RateLimitTimeout
-from services.steam_reviews import fetch_reviews, build_training_pair, SteamRateLimitError
+from services.steam_reviews import fetch_reviews, build_training_pair
 from config import get_settings
 
 router = APIRouter()
@@ -107,14 +108,10 @@ def pull_status(steam_id: str = Depends(current_steam_id)):
     return _pull_jobs.get(steam_id, {"status": "idle"})
 
 
-#: Backoff applied to the whole steam_store bucket after a 429 — every
-#: process sharing that bucket backs off together, not just this job.
-_RATE_LIMIT_PENALTY_SECONDS = 30
-
-
+@call_policy.in_metadata_run
 def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
     from database import SessionLocal
-    from services.rate_limiter import penalize, RateLimitTimeout
+    from services.rate_limiter import RateLimitTimeout
     db = SessionLocal()
     job = _pull_jobs[steam_id]
     job["log"] = []        # per-game results
@@ -144,13 +141,6 @@ def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
                             "(%d/%d processed)", job["done"], job["total"])
                 job["status"] = "cancelled"
                 return
-            except SteamRateLimitError as exc:
-                logger.warning("Steam rate-limit hit for %s (%s) — penalizing the shared bucket", name, appid)
-                penalize(settings.redis_url, "steam_store", _RATE_LIMIT_PENALTY_SECONDS)
-                db.rollback()
-                job["log"].append({"appid": appid, "name": name, "status": "error", "count": 0, "reason": "rate-limited by Steam (will retry next pull)"})
-                job["errors"] += 1
-                job["done"] += 1
             except Exception as exc:
                 short = str(exc).split("\n")[0][:120]
                 logger.warning("Review pull failed for %s (%s): %s", name, appid, exc)

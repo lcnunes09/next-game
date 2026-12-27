@@ -7,12 +7,12 @@ Phase 0A: Extract Steam tags, popularity score, and review sentiment score.
 import logging
 import re
 from typing import Optional
-import httpx
 from sqlalchemy.orm import Session
 
 from models import Game, GameReview
 from config import get_settings
-from services.rate_limiter import acquire, Lane, RateLimitTimeout
+from services import store_calls
+from services.rate_limiter import Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -42,11 +42,9 @@ def extract_steam_tags(
     "checked, no tags" and never retry it.
     """
     try:
-        acquire(settings.redis_url, "steamspy", lane=lane, timeout=timeout)
-        response = httpx.get(
-            "https://steamspy.com/api.php",
-            params={"request": "appdetails", "appid": steam_appid},
-            timeout=10.0,
+        response = store_calls.get(
+            "steamspy", "https://steamspy.com/api.php",
+            params={"request": "appdetails", "appid": steam_appid}, lane=lane, timeout=timeout,
         )
         response.raise_for_status()
         data = response.json()
@@ -156,11 +154,9 @@ def resolve_steam_appid_by_name(
     """
     try:
         normalized_query = _normalize_edition_suffix(name)
-        acquire(settings.redis_url, "steam_store", lane=lane, timeout=timeout)
-        response = httpx.get(
-            "https://store.steampowered.com/api/storesearch",
-            params={"term": normalized_query, "cc": "us", "l": "en"},
-            timeout=10.0,
+        response = store_calls.get(
+            "steam_store", "https://store.steampowered.com/api/storesearch",
+            params={"term": normalized_query, "cc": "us", "l": "en"}, lane=lane, timeout=timeout,
         )
         response.raise_for_status()
         data = response.json()
@@ -192,11 +188,9 @@ def fetch_steam_appdetails(
     catalog entry, so there is no need to distinguish them here.
     """
     try:
-        acquire(settings.redis_url, "steam_store", lane=lane, timeout=timeout)
-        response = httpx.get(
-            "https://store.steampowered.com/api/appdetails",
-            params={"appids": appid, "cc": "us", "l": "en"},
-            timeout=10.0,
+        response = store_calls.get(
+            "steam_store", "https://store.steampowered.com/api/appdetails",
+            params={"appids": appid, "cc": "us", "l": "en"}, lane=lane, timeout=timeout,
         )
         response.raise_for_status()
         entry = response.json().get(str(appid)) or {}
