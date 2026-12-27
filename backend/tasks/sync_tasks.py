@@ -194,8 +194,10 @@ def sync_library_task(self, steam_id: str = None):
     import platforms
     from api.steam import (
         fetch_owned_games, fetch_player_summary, fetch_achievements,
-        upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary,
+        upsert_user, upsert_game, upsert_user_game, SteamCallStats, log_sync_summary, stop_message,
     )
+    from config import get_settings
+    from services import call_guard, call_policy
     from datetime import datetime, timezone
 
     started = time.monotonic()
@@ -213,8 +215,9 @@ def sync_library_task(self, steam_id: str = None):
     db = SessionLocal()
     own_sync = False
     user_id = None
+    call_stats = SteamCallStats()
     try:
-        profile = run_async(fetch_player_summary(target_steam_id))
+        profile = run_async(fetch_player_summary(target_steam_id, stats=call_stats))
         if not profile:
             return {"error": "Steam profile not found or private"}
 
@@ -232,7 +235,7 @@ def sync_library_task(self, steam_id: str = None):
         db.commit()
         own_sync = True
 
-        games_raw = run_async(fetch_owned_games(target_steam_id))
+        games_raw = run_async(fetch_owned_games(target_steam_id, stats=call_stats))
 
         played = [g for g in games_raw if g.get("playtime_forever", 0) > 0]
         played_ids = {g["appid"] for g in played}
@@ -271,7 +274,6 @@ def sync_library_task(self, steam_id: str = None):
 
         ach_fetched = 0
         ach_skipped = 0
-        call_stats = SteamCallStats()
         # One client for every achievement call in this sync, same reasoning
         # as the interactive sync path (api/library.py) — a fresh client per
         # game paid a TCP/TLS handshake ~300 times. AsyncClient() itself is
@@ -305,7 +307,9 @@ def sync_library_task(self, steam_id: str = None):
             run_async(steam_client.aclose())
 
         account.last_sync_at = datetime.now(timezone.utc)
-        account.sync_last_error = None
+        account.sync_last_error = stop_message(call_stats.stopped)
+        if call_stats.stopped is None:
+            call_guard.finish_sync(get_settings().redis_url, "steam_web", ok=True)
         db.commit()
         log_sync_summary(
             target_steam_id, len(games_raw), ach_fetched, ach_skipped, call_stats,
@@ -317,6 +321,11 @@ def sync_library_task(self, steam_id: str = None):
         enrich_steam_features_task.delay()  # Fetch Steam tags for library games
         embed_game_metadata_task.delay()  # Embed game metadata for semantic similarity
         return result
+    except call_policy.CallBlocked as exc:
+        # A cap or a rest, not a failure: retrying every minute would only be held back again.
+        sync_state.set_steam_error(target_steam_id, stop_message(exc.reason))
+        logger.warning("Steam sync held back (%s) for %s", exc.reason, target_steam_id)
+        return {"error": "held_back", "reason": exc.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
     finally:

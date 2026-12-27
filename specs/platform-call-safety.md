@@ -301,6 +301,17 @@ Link requests are counted but do not feed the slow-down streak, and a link can g
 Move the existing 429 handling onto `guarded_call`. **Tests**: existing Steam
 tests keep passing; day cap stops a sync as `partial`.
 
+**Built (Steam Web API)**: every api.steampowered.com request goes through
+`api.steam._steam_get`: the `steam_web` bucket still paces it and keeps room for a person
+waiting, and the shared guard adds the per-sync and per-day caps, Retry-After, jittered
+backoff, rests and the breaker. A person waiting gets one attempt. A 403 or 404 is an
+answer, not a sign-in failure. Three failures in a row (any mix of 429 and 5xx) rest the service for an hour, so a few app ids that always answer 500 could pause achievements for the rest of a sync; Steam normally answers an unknown app with 400 or 403, which are answers here. A total that could not be checked against the live list (a cap landed between the two calls) is never saved for that game. A stopped sync keeps going without Steam calls, so
+playtime still updates, stored achievements are left as they were, and the account shows
+a plain "skipped some achievements" message. The old 60-second cap on a stated wait is
+replaced by the shared 15-minute rule (longer waits rest the service). Games are always
+visited in the same order, so a library larger than the sync cap would leave its tail
+without achievements every run; the default of 3,000 is far above a typical library.
+
 ### Phase 5 — IGDB, HowLongToBeat, Steam store, SteamSpy
 Existing chokepoints call the policy. **Tests**: each chokepoint counts, honours
 Retry-After and stops at its cap; enrichment resumes by oldest "enriched at".
@@ -348,4 +359,5 @@ Each has a recommendation in plain words.
 | 2026-12-26 | Phase 3: Xbox on the shared rules, fetch log table and resume order built | Claude |
 | 2026-12-26 | Phase 4a: PSN on the shared rules; a stop ends the sync with nothing imported rather than partial | Claude |
 | 2026-12-26 | Phase 4b: Nintendo on the shared rules, fails closed, 9 s one-call gap, slow-downs no longer read as a stopped link | Claude |
+| 2026-12-26 | Phase 4c: Steam Web calls on the shared rules; stops keep playtime and skip achievements | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
