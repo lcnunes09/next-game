@@ -765,13 +765,17 @@ async def manual_hltb_match(
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
 
-    from api.hltb import apply_manual_hltb_match, HltbUrlError
+    from api.hltb import apply_manual_hltb_match, HltbUnavailable, HltbUrlError
     try:
         game = await apply_manual_hltb_match(game, db, url)
     except HltbUrlError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except HeldBack as held:
+        raise HTTPException(status_code=503, detail=_held_back_detail("HowLongToBeat", held))
     except RateLimitTimeout:
         raise HTTPException(status_code=503, detail="HowLongToBeat is busy right now — try again in a moment.")
+    except HltbUnavailable:
+        raise HTTPException(status_code=502, detail="HowLongToBeat is unavailable right now — try again in a moment.")
     return {"game": GameRead.model_validate(game).model_dump(mode="json")}
 
 

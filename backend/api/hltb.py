@@ -2,10 +2,12 @@
 HowLongToBeat integration.
 Uses howlongtobeatpy scraper library — cache aggressively, no official API.
 """
+import asyncio
 import re
 import unicodedata
 from typing import Optional
 
+import aiohttp
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
@@ -13,11 +15,66 @@ from datetime import datetime, timezone
 from database import get_db
 from models import Game
 from config import get_settings
-from services import enrichment_state, igdb_match
+from services import call_guard, call_policy, enrichment_state, igdb_match
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 router = APIRouter()
 settings = get_settings()
+
+_sleep = asyncio.sleep
+
+#: howlongtobeatpy loads the home page, its script and a token before a search, and keeps the
+#: first two for an hour in newer versions, so a search is two to four requests. It is counted
+#: as four, on purpose: the caps stay on the safe side whichever version is installed.
+SEARCH_REQUESTS = 4
+SEARCH_BY_ID_REQUESTS = SEARCH_REQUESTS + 1
+
+
+class HltbUnavailable(Exception):
+    """HowLongToBeat did not answer a search. Not the same as "not listed"."""
+
+
+class _Answer:
+    """What the shared guard needs from a reply: a status and headers. The library returns
+    nothing at all when a request fails, which is counted as a server error."""
+
+    headers: dict = {}
+
+    def __init__(self, value, failed: bool):
+        self.value = value
+        self.status_code = 503 if failed else 200
+
+
+async def _guarded_search(search, *, requests: int, lane: Lane, timeout: float, none_is_failure: bool = True):
+    """One library call under the shared call rules; returns what the library returned.
+
+    The hltb bucket still paces it and keeps room for a person waiting (who gets one
+    attempt). Raises `HeldBack` (a cap, a rest or an open breaker) or `HltbUnavailable`.
+    """
+    budget = call_policy.run_budget(settings.redis_url, "hltb")
+
+    async def request() -> _Answer:
+        try:
+            value = await search()
+        finally:
+            for _ in range(requests - 1):  # the guard counts the first request itself
+                budget.after_call()
+        return _Answer(value, failed=value is None and none_is_failure)
+
+    try:
+        answer = await call_guard.guarded_call_async(
+            settings.redis_url, budget, request,
+            auth_statuses=(),
+            retry_on=(aiohttp.ClientError,),
+            sleep=_sleep,
+            pace=lambda: acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout),
+            attempts=1 if lane is Lane.INTERACTIVE else None,
+        )
+    except call_policy.CallBlocked as blocked:
+        raise call_policy.HeldBack(blocked) from None
+    except call_guard.CallFailed as failed:
+        raise HltbUnavailable(f"HowLongToBeat did not answer ({failed.kind})") from None
+    return answer.value
 
 #: Below the 0.7 confidence bar, still accept a match if one title is a
 #: clean prefix of the other — a very common case where a storefront's
@@ -169,19 +226,22 @@ async def fetch_hltb_times(
     noise phrase it knows to strip). Tried only once the whole name comes
     up empty, same reasoning as the all-caps retry above.
     """
-    await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     from howlongtobeatpy import HowLongToBeat
+
+    async def search(name: str):
+        return await _guarded_search(
+            lambda: HowLongToBeat().async_search(name),
+            requests=SEARCH_REQUESTS, lane=lane, timeout=timeout,
+        )
+
     search_name = _hltb_search_term(game_name)
-    results = await HowLongToBeat().async_search(search_name)
+    results = await search(search_name)
     if not results and _looks_shouted(search_name):
-        fallback_name = _title_cased(search_name)
-        await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
-        results = await HowLongToBeat().async_search(fallback_name)
+        results = await search(_title_cased(search_name))
     if not results:
         trailing_stripped = _without_trailing_subtitle(search_name)
         if trailing_stripped:
-            await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
-            results = await HowLongToBeat().async_search(trailing_stripped)
+            results = await search(trailing_stripped)
     if not results:
         return None
     best = max(results, key=lambda r: r.similarity)
@@ -283,9 +343,12 @@ async def apply_manual_hltb_match(
     hltb_id = parse_hltb_id(url)
     if not hltb_id:
         raise HltbUrlError(f"That doesn't look like a howlongtobeat.com/game/... link: {url!r}")
-    await acquire_async(settings.redis_url, "hltb", lane=lane, timeout=timeout)
     from howlongtobeatpy import HowLongToBeat
-    entry = await HowLongToBeat().async_search_from_id(hltb_id)
+
+    entry = await _guarded_search(
+        lambda: HowLongToBeat().async_search_from_id(hltb_id),
+        requests=SEARCH_BY_ID_REQUESTS, lane=lane, timeout=timeout, none_is_failure=False,
+    )
     if not entry:
         raise HltbUrlError(f"No HowLongToBeat game found for id {hltb_id!r}")
     times = _times_from_entry(entry)
@@ -305,7 +368,12 @@ async def enrich_hltb_endpoint(steam_appid: int, db: Session = Depends(get_db)):
     game = db.query(Game).filter(Game.steam_appid == steam_appid).first()
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
-    success = await enrich_game_hltb(game, db)
+    try:
+        success = await enrich_game_hltb(game, db)
+    except call_policy.HeldBack:
+        raise HTTPException(status_code=503, detail="HowLongToBeat is resting or busy right now — try again later.")
+    except HltbUnavailable:
+        raise HTTPException(status_code=502, detail="HowLongToBeat is unavailable right now — try again in a moment.")
     return {
         "success": success,
         "steam_appid": steam_appid,
@@ -322,7 +390,7 @@ async def enrich_all_hltb(db: Session = Depends(get_db)):
     for game in games:
         try:
             success = await enrich_game_hltb(game, db, lane=Lane.BACKGROUND)
-        except RateLimitTimeout:
-            break
+        except (RateLimitTimeout, HltbUnavailable):
+            break  # the rest would be held back or fail the same way; keep what was gathered
         results.append({"appid": game.steam_appid, "success": success})
     return {"enriched": len(results), "results": results}

@@ -1512,6 +1512,7 @@ def enrich_pending_hltb_games(db, batch_size: int = 100, cancelled=lambda: False
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_hltb_task", bind=True, max_retries=3)
+@call_policy.in_metadata_run
 def enrich_hltb_task(self, batch_size: int = 100):
     """
     Enrich unenriched games with HowLongToBeat times. Default batch: 100 games.

@@ -327,6 +327,21 @@ outside a run is limited by the daily cap alone. A call the policy holds back ra
 cleanly and stamps nothing. A server error that persists is no longer returned as an empty list, which reads as "no matches": three failures in a row rest the service for an hour and the call is held back, and a single exhausted run of attempts is raised as `IgdbUnavailable`. The add-from-IGDB and search routes answer 502 for an outage and 503 for a held-back call, and say when the service is resting. An ingest task that is held back ends as `held_back` instead of retrying in five minutes.
 Known gaps, for a later change: post-sync enrichment and the enrichment command run outside a run, so only the daily cap limits them; a second 401 after a fresh token is not stopped early; a 400 or 403 still reads as "no matches" in non-strict mode.
 
+**Built (HowLongToBeat)**: every search goes through `api.hltb._guarded_search`: the `hltb` bucket
+still paces it, and the shared guard adds the caps, backoff, rests and the breaker. The library
+loads the site's home page, its script and a token before a search (newer versions keep the first
+two for an hour), so a search is two to four requests. It is counted as four, on purpose, so the
+caps stay on the safe side whichever version is installed (five by id, which also loads the game
+page). With the defaults of 200 calls a run and 400 a day that is at most 50 searches a run and 100
+a day, far fewer than before, so a large library fills in over several days. A fork can raise
+these up to the fixed maximum. The extra requests are counted once a search returns, so a run can
+pass its cap by up to three calls. The library returns nothing when a request fails, which used to
+read as "not listed" and stamp the game as checked; it is now retried, and if it keeps failing it
+is raised as `HltbUnavailable` so the game is retried later (a pasted link read by id is the
+exception: a failure there still reads as "no game found", is never stamped and is not retried).
+The enrich, enrich-all and manual-match routes answer 502 for an outage and 503 for a held-back
+call; enrich-all returns what it gathered. A held-back search is a `HeldBack` like IGDB's.
+
 ### Phase 6 — User-Agent
 `services/http_identity.py` used by IGDB, HLTB, Steam and Xbox session headers;
 the repository URL is a setting. Nintendo (and PSN if it is set inside the
@@ -372,4 +387,5 @@ Each has a recommendation in plain words.
 | 2026-12-26 | Phase 4b: Nintendo on the shared rules, fails closed, 9 s one-call gap, slow-downs no longer read as a stopped link | Claude |
 | 2026-12-26 | Phase 4c: Steam Web calls on the shared rules; stops keep playtime and skip achievements | Claude |
 | 2026-12-27 | Phase 5a: IGDB requests on the shared rules; a persistent server error is no longer read as "no matches" | Claude |
+| 2026-12-27 | Phase 5b: HowLongToBeat searches on the shared rules, counted as the requests they make; a failed search is no longer read as "not listed" | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
