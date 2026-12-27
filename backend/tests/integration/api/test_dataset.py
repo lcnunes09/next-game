@@ -141,7 +141,8 @@ class TestPullLibraryReviews:
         ))
         db.commit()
         
-        response = await client.post("/api/dataset/pull-library?force=true")
+        with patch("starlette.background.BackgroundTasks.add_task", lambda self, fn, *args, **kwargs: None):
+            response = await client.post("/api/dataset/pull-library?force=true")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "started"

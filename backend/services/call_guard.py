@@ -365,10 +365,16 @@ def guarded_call(
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
     rng: Callable[[], float] = random.random,
+    pace: Optional[Callable[[], None]] = None,
+    attempts: Optional[int] = None,
 ):
     """Make one call under the policy and return the response, or raise
-    CallBlocked (refused or resting), CallRejected (sign-in rejected) or CallFailed."""
-    guard = _make_guard(redis_url, budget, auth_statuses, clock, rng)
+    CallBlocked (refused or resting), CallRejected (sign-in rejected) or CallFailed.
+
+    `pace` runs before every attempt for a service that keeps its own bucket, and
+    `attempts` overrides the setting for one call (1 where a person is waiting).
+    """
+    guard = _make_guard(redis_url, budget, auth_statuses, clock, rng, attempts)
     transient = (TimeoutError, ConnectionError) + tuple(retry_on)
     attempt = 0
     while True:
@@ -379,6 +385,8 @@ def guarded_call(
                 cp.wait_for_gap(redis_url, budget.service)
             except rate_limiter.RateLimitTimeout:
                 raise cp.CallBlocked(budget.service, cp.THROTTLED) from None
+        if pace is not None:
+            pace()
         try:
             response = request()
         except transient:

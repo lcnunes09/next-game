@@ -1124,6 +1124,7 @@ def games_needing_steam_features(db, limit: int) -> list:
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_steam_features_task", bind=True, max_retries=3)
+@call_policy.in_metadata_run
 def enrich_steam_features_task(self):
     """
     Enrich games with Steam tags, popularity score, and review sentiment.
@@ -1362,7 +1363,7 @@ def run_review_enrichment(db) -> dict:
     or a rate limit leaves the game unmarked so a later run tries it again.
     """
     from datetime import datetime, timezone
-    from services.steam_reviews import fetch_reviews, SteamRateLimitError, SteamReviewsError
+    from services.steam_reviews import fetch_reviews, SteamReviewsError
     from services.rate_limiter import RateLimitTimeout
     from api.dataset import _save_reviews
 
@@ -1392,11 +1393,6 @@ def run_review_enrichment(db) -> dict:
             # remaining game here would wait on the same drained bucket.
             logger.info("Review enrichment stopping early — rate limit budget exhausted")
             break
-        except SteamRateLimitError:
-            # fetch_reviews already penalized the shared steam_store
-            # bucket on the 429 — every process backs off from that,
-            # no separate sleep needed here.
-            pass
         except SteamReviewsError as exc:
             # A failed call is not "no reviews": leave the game unmarked.
             failure_streak += 1
@@ -1418,6 +1414,7 @@ def run_review_enrichment(db) -> dict:
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_reviews_task", bind=True, max_retries=3)
+@call_policy.in_metadata_run
 def enrich_reviews_task(self):
     """
     Fetch top 25 Steam reviews for games that have none or fewer than 25.

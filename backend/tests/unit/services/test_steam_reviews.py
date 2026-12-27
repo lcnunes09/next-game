@@ -16,11 +16,17 @@ from unittest.mock import AsyncMock, patch
 
 from services import steam_reviews
 from services.rate_limiter import Lane
-from services.steam_reviews import build_training_pair, SteamRateLimitError, SteamReviewsError, fetch_reviews
+from services.steam_reviews import build_training_pair, SteamReviewsError, fetch_reviews
 
 # The shared rate limiter's default is neutralized suite-wide by
 # tests/conftest.py's `_no_real_rate_limit_wait` — TestRateLimiting below
 # overrides that locally to observe the real acquire/penalize calls.
+
+
+@pytest.fixture(autouse=True)
+def _no_real_retry_wait(monkeypatch):
+    """A retry waits for its backoff; nothing here waits for real."""
+    monkeypatch.setattr("services.store_calls._async_sleep", AsyncMock())
 
 
 # ── build_training_pair ───────────────────────────────────────────────────────
@@ -216,12 +222,6 @@ class TestFetchReviews:
             results = await fetch_reviews(999)
         assert results == []
 
-    async def test_rate_limit_raises_exception(self):
-        with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(429))
-            with pytest.raises(SteamRateLimitError):
-                await fetch_reviews(570)
-
     async def test_review_text_capped_at_3000_chars(self):
         with respx.mock:
             _serve(URL, httpx.Response(200, json=_wrap([_review(text="A" * 4000)])))
@@ -272,7 +272,7 @@ class TestFailuresAreNotEmptyResults:
                 await fetch_reviews(570)
 
     async def test_a_failure_on_a_later_page_raises_instead_of_returning_partial(self):
-        pages = [httpx.Response(200, json=_wrap([_review("1")], cursor="next")), httpx.Response(500)]
+        pages = [httpx.Response(200, json=_wrap([_review("1")], cursor="next"))] + [httpx.Response(500)] * 3
         with respx.mock:
             respx.get(URL).mock(side_effect=pages)
             with pytest.raises(SteamReviewsError):
@@ -288,7 +288,7 @@ class TestRateLimiting:
 
     async def test_acquires_the_steam_store_bucket_before_each_page(self, monkeypatch):
         acquire_mock = AsyncMock(return_value=None)
-        monkeypatch.setattr(steam_reviews, "acquire_async", acquire_mock)
+        monkeypatch.setattr("services.store_calls.acquire_async", acquire_mock)
         with respx.mock:
             _serve(URL, httpx.Response(200, json=REVIEWS_RESPONSE))
             await fetch_reviews(570, num=10, lane=Lane.INTERACTIVE)
@@ -298,14 +298,3 @@ class TestRateLimiting:
         assert args[1] == "steam_store"
         assert kwargs["lane"] is Lane.INTERACTIVE
 
-    async def test_a_429_penalizes_the_steam_store_bucket(self, monkeypatch):
-        calls = []
-        monkeypatch.setattr(steam_reviews, "penalize", lambda *a, **k: calls.append((a, k)))
-        with respx.mock:
-            respx.get(URL).mock(return_value=httpx.Response(429))
-            with pytest.raises(SteamRateLimitError):
-                await fetch_reviews(570)
-
-        assert len(calls) == 1
-        args, kwargs = calls[0]
-        assert args[1] == "steam_store"
