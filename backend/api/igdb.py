@@ -2,6 +2,7 @@
 IGDB API client (Twitch Developer).
 Enriches games with genres, modes, developer, rating, themes.
 """
+import asyncio
 import re
 import time
 import httpx
@@ -16,6 +17,7 @@ import logging
 
 from models import Game, UserGame
 from services import enrichment_state, game_merge, igdb_match, library_cache
+from services import call_guard, call_policy
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
@@ -57,6 +59,34 @@ class IgdbUnavailable(Exception):
     ``strict=True``; see ``igdb_query``."""
 
 
+_sleep = asyncio.sleep
+
+
+async def _post(endpoint: str, query: str, headers: dict, lane: Lane, timeout: float) -> httpx.Response:
+    """One IGDB request under the shared call rules.
+
+    The igdb bucket still paces it and keeps room for a person waiting; the shared guard
+    adds the per-run and per-day caps, Retry-After, backoff, rests and the breaker. A 401 is
+    returned (not raised) so the caller can replace the token. Raises `CallBlocked` or
+    `CallFailed`; a person waiting gets one attempt.
+    """
+
+    async def request() -> httpx.Response:
+        async with httpx.AsyncClient(timeout=15) as client:
+            return await client.post(f"{IGDB_API_BASE}/{endpoint}", headers=headers, content=query)
+
+    return await call_guard.guarded_call_async(
+        settings.redis_url,
+        call_policy.run_budget(settings.redis_url, "igdb"),
+        request,
+        auth_statuses=(),
+        retry_on=(httpx.TransportError,),
+        sleep=_sleep,
+        pace=lambda: acquire_async(settings.redis_url, "igdb", lane=lane, timeout=timeout),
+        attempts=1 if lane is Lane.INTERACTIVE else None,
+    )
+
+
 async def igdb_query(
     endpoint: str,
     query: str,
@@ -84,18 +114,17 @@ async def igdb_query(
     for attempt in range(2):
         try:
             token = await get_igdb_token()
-            await acquire_async(settings.redis_url, "igdb", lane=lane, timeout=timeout)
             headers = {
                 "Client-ID": settings.igdb_client_id,
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "text/plain",
             }
-            async with httpx.AsyncClient(timeout=15) as client:
-                resp = await client.post(
-                    f"{IGDB_API_BASE}/{endpoint}",
-                    headers=headers,
-                    content=query,
-                )
+            resp = await _post(endpoint, query, headers, lane, timeout)
+        except call_policy.CallBlocked as blocked:
+            raise call_policy.HeldBack(blocked) from None
+        except call_guard.CallFailed as failed:
+            status = f"HTTP {failed.status}" if failed.status else failed.kind
+            raise IgdbUnavailable(f"IGDB request failed ({status})") from None
         except httpx.HTTPError as exc:
             # Token endpoint or IGDB unreachable / refused. Non-strict callers
             # keep the old behaviour (the error propagates, so enrichment

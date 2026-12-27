@@ -1,0 +1,146 @@
+"""
+IGDB requests under the shared call rules (specs/platform-call-safety.md).
+
+Every IGDB request passes through `api.igdb.igdb_query`. These tests check what the
+shared rules add there: a slow-down is waited out and retried, a server error is never
+read as "no matches", and the per-run and per-day caps hold the service back.
+"""
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+import respx
+
+from api.igdb import IGDB_API_BASE, IgdbUnavailable, igdb_query
+from services import call_policy, rate_limiter
+
+URL = f"{IGDB_API_BASE}/games"
+ROWS = [{"id": 1, "name": "Phantasy Star"}]
+
+
+@pytest.fixture(autouse=True)
+def _wired(monkeypatch):
+    pytest.importorskip("lupa")
+    import fakeredis
+    from services import call_guard
+
+    client = fakeredis.FakeStrictRedis(server=fakeredis.FakeServer())
+    wire = lambda url: client if url else None  # noqa: E731
+    for module in (call_policy, call_guard, rate_limiter):
+        monkeypatch.setattr(module, "safe_redis_from_url", wire)
+    monkeypatch.setattr("api.igdb.settings.redis_url", "redis://fake", raising=False)
+    call_policy._warned.clear()
+    for field in ("SYNC_CAP", "DAY_CAP"):
+        monkeypatch.delenv(f"NG_CALLS_IGDB_{field}", raising=False)
+    with (
+        patch("api.igdb.acquire_async", new=AsyncMock()),
+        patch("api.igdb.get_igdb_token", new=AsyncMock(return_value="t")),
+        patch("api.igdb._sleep", new=AsyncMock()) as slept,
+    ):
+        yield slept
+
+
+pytestmark = pytest.mark.asyncio
+
+
+class TestSlowDowns:
+    @respx.mock
+    async def test_a_slow_down_is_waited_out_and_retried(self, _wired):
+        route = respx.post(URL).mock(side_effect=[
+            httpx.Response(429, headers={"Retry-After": "4"}),
+            httpx.Response(200, json=ROWS),
+        ])
+        assert await igdb_query("games", "fields id;") == ROWS
+        assert route.call_count == 2
+        assert _wired.await_args_list[0].args[0] >= 4
+
+    @respx.mock
+    async def test_a_server_error_is_not_read_as_no_matches(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "2")  # fewer than the streak that starts a rest
+        respx.post(URL).mock(return_value=httpx.Response(500))
+        with pytest.raises(IgdbUnavailable):
+            await igdb_query("games", "fields id;")
+
+    @respx.mock
+    async def test_a_person_waiting_gets_one_attempt(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(500))
+        with pytest.raises(IgdbUnavailable):
+            await igdb_query("games", "fields id;", lane=rate_limiter.Lane.INTERACTIVE)
+        assert route.call_count == 1
+
+    @respx.mock
+    async def test_a_missing_game_is_an_answer(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(404))
+        assert await igdb_query("games", "fields id;") == []
+        assert route.call_count == 1
+
+    @respx.mock
+    async def test_repeated_slow_downs_rest_the_service(self):
+        respx.post(URL).mock(return_value=httpx.Response(429))
+        with pytest.raises(rate_limiter.RateLimitTimeout):
+            await igdb_query("games", "fields id;")
+        assert call_policy.paused_until("redis://fake", "igdb") is not None
+
+
+class TestCaps:
+    @respx.mock
+    async def test_calls_are_counted_for_the_day(self):
+        respx.post(URL).mock(return_value=httpx.Response(200, json=ROWS))
+        for _ in range(3):
+            await igdb_query("games", "fields id;")
+        assert call_policy.calls_today("redis://fake", "igdb") == 3
+
+    @respx.mock
+    async def test_the_run_cap_holds_the_service_back(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_IGDB_SYNC_CAP", "2")
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json=ROWS))
+        with call_policy.metadata_run():
+            await igdb_query("games", "fields id;")
+            await igdb_query("games", "fields id;")
+            with pytest.raises(call_policy.HeldBack) as held:
+                await igdb_query("games", "fields id;")
+        assert held.value.reason == call_policy.SYNC_CAP
+        assert route.call_count == 2
+
+    @respx.mock
+    async def test_a_held_back_call_looks_like_a_spent_budget_to_existing_callers(self):
+        # Every caller already stops cleanly on RateLimitTimeout and stamps nothing.
+        assert issubclass(call_policy.HeldBack, rate_limiter.RateLimitTimeout)
+
+    @respx.mock
+    async def test_outside_a_run_each_call_has_its_own_run_cap(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_IGDB_SYNC_CAP", "1")
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json=ROWS))
+        await igdb_query("games", "fields id;")
+        await igdb_query("games", "fields id;")
+        assert route.call_count == 2
+
+    @respx.mock
+    async def test_the_day_cap_holds_the_service_back(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_IGDB_DAY_CAP", "2")
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json=ROWS))
+        await igdb_query("games", "fields id;")
+        await igdb_query("games", "fields id;")
+        with pytest.raises(call_policy.HeldBack) as held:
+            await igdb_query("games", "fields id;")
+        assert held.value.reason == call_policy.DAILY_CAP
+        assert route.call_count == 2
+
+    @respx.mock
+    async def test_a_held_back_strict_call_is_not_reported_as_an_outage(self, monkeypatch):
+        monkeypatch.setenv("NG_CALLS_IGDB_DAY_CAP", "1")
+        respx.post(URL).mock(return_value=httpx.Response(200, json=ROWS))
+        await igdb_query("games", "fields id;")
+        with pytest.raises(rate_limiter.RateLimitTimeout):
+            await igdb_query("games", "fields id;", strict=True)
+
+
+class TestTokenRefresh:
+    @respx.mock
+    async def test_a_revoked_token_is_replaced_once(self):
+        from api.igdb import _token_cache
+
+        route = respx.post(URL).mock(side_effect=[httpx.Response(401), httpx.Response(200, json=ROWS)])
+        _token_cache.update({"token": "stale", "expires_at": 9e12})
+        assert await igdb_query("games", "fields id;") == ROWS
+        assert route.call_count == 2

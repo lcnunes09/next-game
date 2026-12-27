@@ -316,6 +316,17 @@ without achievements every run; the default of 3,000 is far above a typical libr
 Existing chokepoints call the policy. **Tests**: each chokepoint counts, honours
 Retry-After and stops at its cap; enrichment resumes by oldest "enriched at".
 
+Phase 5 is built one service at a time. Each service is its own PR.
+
+**Built (IGDB)**: every IGDB request passes through `api.igdb._post`: the `igdb` bucket
+still paces it and keeps room for a person waiting, and the shared guard adds the caps,
+Retry-After, jittered backoff, rests and the breaker. A task that enriches in bulk runs
+inside `call_policy.metadata_run()`, so its calls share one per-run allowance; a request
+outside a run is limited by the daily cap alone. A call the policy holds back raises
+`call_policy.HeldBack`, a `RateLimitTimeout`, so every existing caller already stops
+cleanly and stamps nothing. A server error that persists is raised as `IgdbUnavailable`
+in every mode (it used to come back as an empty list, which reads as "no matches").
+
 ### Phase 6 — User-Agent
 `services/http_identity.py` used by IGDB, HLTB, Steam and Xbox session headers;
 the repository URL is a setting. Nintendo (and PSN if it is set inside the
@@ -360,4 +371,5 @@ Each has a recommendation in plain words.
 | 2026-12-26 | Phase 4a: PSN on the shared rules; a stop ends the sync with nothing imported rather than partial | Claude |
 | 2026-12-26 | Phase 4b: Nintendo on the shared rules, fails closed, 9 s one-call gap, slow-downs no longer read as a stopped link | Claude |
 | 2026-12-26 | Phase 4c: Steam Web calls on the shared rules; stops keep playtime and skip achievements | Claude |
+| 2026-12-27 | Phase 5a: IGDB requests on the shared rules; a persistent server error is no longer read as "no matches" | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
