@@ -92,6 +92,15 @@ class TestSteamSpyTags:
         assert route.call_count == 1
 
     @respx.mock
+    @pytest.mark.parametrize("status", [400, 401, 403])
+    def test_a_refusal_is_not_read_as_no_tags(self, status):
+        route = respx.get(SPY).mock(return_value=httpx.Response(status))
+        with pytest.raises(call_policy.HeldBack) as held:
+            game_features.extract_steam_tags(1)
+        assert held.value.reason == call_policy.FAILED
+        assert route.call_count == 1
+
+    @respx.mock
     def test_a_person_waiting_gets_one_attempt(self):
         route = respx.get(SPY).mock(return_value=httpx.Response(500))
         with pytest.raises(call_policy.HeldBack):
@@ -153,6 +162,12 @@ class TestStoreCalls:
             game_features.fetch_steam_appdetails(1)
 
     @respx.mock
+    def test_a_refusal_from_the_storefront_is_not_read_as_no_match(self):
+        respx.get(SEARCH).mock(return_value=httpx.Response(403))
+        with pytest.raises(call_policy.HeldBack):
+            game_features.resolve_steam_appid_by_name("Hades")
+
+    @respx.mock
     def test_an_outage_on_the_search_is_not_read_as_no_match(self, monkeypatch):
         monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "2")
         respx.get(SEARCH).mock(return_value=httpx.Response(503))
@@ -208,3 +223,38 @@ class TestBulkRuns:
         from tests import task_source
 
         assert "call_policy.in_metadata_run" in task_source.decorators(name)
+
+    @pytest.mark.parametrize("name", ["_pull_library_bg", "_expand_bg"])
+    def test_each_dataset_pull_runs_inside_one_allowance(self, name):
+        from tests import task_source
+
+        assert "call_policy.in_metadata_run" in task_source.decorators(name, "api/dataset.py")
+
+
+class TestHeldBackPulls:
+    def test_a_held_back_library_pull_says_why_it_stopped(self, db):
+        from api import dataset
+        from tests.conftest import make_game
+
+        game = make_game(db, steam_appid=570, name="Dota 2")
+        held = call_policy.HeldBack(call_policy.CallBlocked("steam_store", call_policy.DAILY_CAP))
+        dataset._pull_jobs["s1"] = {"status": "running", "total": 1, "done": 0, "errors": 0, "skipped": 0, "cancel": False}
+        with patch("api.dataset.fetch_reviews", new=AsyncMock(side_effect=held)):
+            dataset._pull_library_bg("s1", [(570, "Dota 2", game)])
+        job = dataset._pull_jobs.pop("s1")
+        assert job["status"] == "cancelled"
+        assert "tomorrow" in job["stopped_reason"]
+
+    def test_a_held_back_expand_says_why_it_stopped(self, db):
+        from api import dataset
+
+        held = call_policy.HeldBack(call_policy.CallBlocked("steam_store", call_policy.PAUSED))
+        dataset._expand_job.update({"status": "running", "total": 1, "done": 0, "errors": 0})
+        try:
+            with patch("api.dataset._get_top_games_igdb", return_value=[(570, "Dota 2")]), \
+                    patch("api.dataset.fetch_reviews", new=AsyncMock(side_effect=held)):
+                dataset._expand_bg(1)
+            assert dataset._expand_job["stopped_reason"].startswith("Steam asked to slow down")
+        finally:
+            dataset._expand_job.clear()
+            dataset._expand_job["status"] = "idle"

@@ -349,10 +349,11 @@ the shared guard adds the caps, Retry-After, backoff, rests and the breaker. The
 calls share one daily count. A call the policy holds back raises `HeldBack`, so the existing callers
 stop and leave the game unstamped. A lookup that keeps failing (server errors, dropped connections)
 is held back too instead of returning "nothing found": before, a SteamSpy outage was stored as "checked,
-no tags" and the game was never asked again. A missing game (404) is still an answer. A review call
+no tags" and the game was never asked again. A missing game (404) is still an answer; any other refusal (a block, a bad request) is a failure too. A review call
 that keeps failing is a failed call for that game (`SteamReviewsError`). The 429 handling of the review
 fetch and the dataset pull is replaced by the shared rules, so `SteamRateLimitError` is removed. The
-Steam feature, review and dataset-pull jobs each run inside one allowance. Enrichment keeps its
+Steam feature and review jobs and both dataset pulls each run inside one allowance, and a pull that
+is held back records why in its status (`stopped_reason`) so it never looks like a person cancelled it. Enrichment keeps its
 existing order of work; resuming by oldest "enriched at" is not changed here.
 
 ### Phase 6 — User-Agent

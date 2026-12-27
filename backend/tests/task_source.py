@@ -1,4 +1,4 @@
-"""Read a Celery task's source from sync_tasks.py.
+"""Read a Celery task's (or background job's) source from its module.
 
 The test setup replaces Celery with a stub, so a decorated task cannot be called or inspected
 at run time; its function definition is read from the file instead.
@@ -6,16 +6,16 @@ at run time; its function definition is read from the file instead.
 import ast
 import pathlib
 
-_SOURCE = pathlib.Path(__file__).parents[1] / "tasks" / "sync_tasks.py"
+_BACKEND = pathlib.Path(__file__).parents[1]
 
 
-def task_function(name: str) -> ast.FunctionDef:
-    tree = ast.parse(_SOURCE.read_text())
+def task_function(name: str, module: str = "tasks/sync_tasks.py") -> ast.FunctionDef:
+    tree = ast.parse((_BACKEND / module).read_text())
     return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
-def decorators(name: str) -> list[str]:
-    return [ast.unparse(d) for d in task_function(name).decorator_list]
+def decorators(name: str, module: str = "tasks/sync_tasks.py") -> list[str]:
+    return [ast.unparse(d) for d in task_function(name, module).decorator_list]
 
 
 def handler_types(name: str) -> list[str]:

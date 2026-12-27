@@ -108,6 +108,21 @@ def pull_status(steam_id: str = Depends(current_steam_id)):
     return _pull_jobs.get(steam_id, {"status": "idle"})
 
 
+_STOP_REASONS = {
+    call_policy.SYNC_CAP: "This run reached its limit of Steam requests; run it again later to continue.",
+    call_policy.DAILY_CAP: "Today's limit of Steam requests is used up; run it again tomorrow to continue.",
+    call_policy.PAUSED: "Steam asked to slow down, so requests are resting; run it again later to continue.",
+    call_policy.BREAKER_OPEN: "Steam kept failing, so requests are paused for a while; run it again later.",
+    call_policy.THROTTLED: "Steam asked to slow down; run it again later to continue.",
+    call_policy.FAILED: "Steam did not answer properly; run it again later to continue.",
+}
+
+
+def _stop_reason(exc: Exception) -> str:
+    """Why a pull stopped early, in plain words, so it never looks like a person cancelled it."""
+    return _STOP_REASONS.get(getattr(exc, "reason", None), "Steam requests were not available; run it again later.")
+
+
 @call_policy.in_metadata_run
 def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
     from database import SessionLocal
@@ -133,13 +148,14 @@ def _pull_library_bg(steam_id: str, games: list[tuple[int, str, object]]):
                 else:
                     job["log"].append({"appid": appid, "name": name, "status": "ok", "count": saved})
                 job["done"] += 1
-            except RateLimitTimeout:
+            except RateLimitTimeout as exc:
                 # Budget exhausted, not just this game — every remaining
                 # game would wait on the same drained bucket. Stop cleanly;
                 # a re-run picks up the games still missing reviews.
                 logger.info("Library review pull stopping early — rate limit budget exhausted "
                             "(%d/%d processed)", job["done"], job["total"])
                 job["status"] = "cancelled"
+                job["stopped_reason"] = _stop_reason(exc)
                 return
             except Exception as exc:
                 short = str(exc).split("\n")[0][:120]
@@ -184,6 +200,7 @@ def expand_status():
     return _expand_job
 
 
+@call_policy.in_metadata_run
 def _expand_bg(limit: int):
     """
     Pull reviews for top-rated games on IGDB that are NOT already covered.
@@ -213,10 +230,11 @@ def _expand_bg(limit: int):
                     game = db.query(Game).filter(Game.steam_appid == appid).first()
                     _save_reviews(db, appid, name, reviews, "expanded", game)
                 _expand_job["done"] += 1
-            except RateLimitTimeout:
+            except RateLimitTimeout as exc:
                 logger.info("Expand dataset job stopping early — rate limit budget exhausted "
                             "(%d/%d processed)", _expand_job["done"], _expand_job["total"])
                 _expand_job["status"] = "done"
+                _expand_job["stopped_reason"] = _stop_reason(exc)
                 return
             except Exception as exc:
                 logger.warning("Expand pull failed for %s: %s", name, exc)

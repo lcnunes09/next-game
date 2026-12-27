@@ -7,7 +7,8 @@ document, so they follow the same caps, Retry-After, backoff, rests and breaker 
 other service (specs/platform-call-safety.md). The service's own bucket still paces each
 attempt and keeps room for a person waiting, who gets one attempt.
 
-`get` is for the synchronous lookups, which must never turn a failure into "nothing found":
+`get` is for the synchronous lookups, which must never turn a failure into "nothing found"
+(only a 404 means a missing game; any other refusal is a failure too):
 whatever stops a call raises `HeldBack`, a `RateLimitTimeout`, which every caller already
 treats as "nothing was attempted, try again later". `get_async` leaves a failed call to its
 caller as `CallFailed`.
@@ -39,7 +40,7 @@ def get(service: str, url: str, *, params: dict, lane: Lane, timeout: float, req
     failures stop it; any other answer (including a 404) comes back as a response."""
     budget = call_policy.run_budget(settings.redis_url, service)
     try:
-        return call_guard.guarded_call(
+        response = call_guard.guarded_call(
             settings.redis_url, budget,
             lambda: httpx.get(url, params=params, timeout=request_timeout),
             auth_statuses=(),
@@ -52,6 +53,10 @@ def get(service: str, url: str, *, params: dict, lane: Lane, timeout: float, req
         raise call_policy.HeldBack(blocked) from None
     except call_guard.CallFailed:
         raise call_policy.HeldBack(call_policy.CallBlocked(service, call_policy.FAILED)) from None
+    if 400 <= response.status_code < 500 and response.status_code != 404:
+        # A refusal (a block, a bad request) is not "no such game"; only a 404 is.
+        raise call_policy.HeldBack(call_policy.CallBlocked(service, call_policy.FAILED))
+    return response
 
 
 async def get_async(

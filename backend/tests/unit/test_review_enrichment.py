@@ -3,6 +3,7 @@
 with fewer reviews than the target may set it."""
 from unittest.mock import patch
 
+from services import call_policy
 from services.steam_reviews import SteamReviewsError
 from tasks.sync_tasks import run_review_enrichment, REVIEWS_PER_GAME_TARGET
 from tests.conftest import make_user, make_game, make_user_game
@@ -72,3 +73,21 @@ def test_isolated_failures_after_a_success_do_not_stop_the_batch(db):
 
     _run(db, flaky)
     assert len(calls) == 7  # all games tried, none starved
+
+
+def test_a_held_back_call_leaves_the_game_unmarked_and_stops_the_batch(db):
+    user = make_user(db)
+    games = [make_game(db, steam_appid=a, name=f"G{a}") for a in range(1, 5)]
+    for game in games:
+        make_user_game(db, user, game, playtime_minutes=60)
+    calls = []
+
+    def held(appid, **k):
+        calls.append(appid)
+        raise call_policy.HeldBack(call_policy.CallBlocked("steam_store", call_policy.DAILY_CAP))
+
+    _run(db, held)
+    assert len(calls) == 1  # the rest would be held back too
+    for game in games:
+        db.refresh(game)
+        assert game.reviews_exhausted_at is None
