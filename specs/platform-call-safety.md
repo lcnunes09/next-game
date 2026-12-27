@@ -328,14 +328,19 @@ cleanly and stamps nothing. A server error that persists is no longer returned a
 Known gaps, for a later change: post-sync enrichment and the enrichment command run outside a run, so only the daily cap limits them; a second 401 after a fresh token is not stopped early; a 400 or 403 still reads as "no matches" in non-strict mode.
 
 **Built (HowLongToBeat)**: every search goes through `api.hltb._guarded_search`: the `hltb` bucket
-still paces it, and the shared guard adds the caps, backoff, rests and breaker. The library
-loads the site's home page, its script and a token before each search, so a search counts as
-four calls (five when a pasted link is read by id, which also loads the game page); with the
-defaults of 200 calls a run and 400 a day that is 50 searches a run and 100 a day, far fewer than
-before, so a large library fills in over several days. A fork can raise these up to the fixed maximum.
-The library returns nothing when a request fails, which used to read as "not listed" and stamp the
-game as checked; it is now retried, and if it keeps failing it is raised as `HltbUnavailable` so the
-game is retried later. A held-back search is a `HeldBack` like IGDB's.
+still paces it, and the shared guard adds the caps, backoff, rests and the breaker. The library
+loads the site's home page, its script and a token before a search (newer versions keep the first
+two for an hour), so a search is two to four requests. It is counted as four, on purpose, so the
+caps stay on the safe side whichever version is installed (five by id, which also loads the game
+page). With the defaults of 200 calls a run and 400 a day that is at most 50 searches a run and 100
+a day, far fewer than before, so a large library fills in over several days. A fork can raise
+these up to the fixed maximum. The extra requests are counted once a search returns, so a run can
+pass its cap by up to three calls. The library returns nothing when a request fails, which used to
+read as "not listed" and stamp the game as checked; it is now retried, and if it keeps failing it
+is raised as `HltbUnavailable` so the game is retried later (a pasted link read by id is the
+exception: a failure there still reads as "no game found", is never stamped and is not retried).
+The enrich, enrich-all and manual-match routes answer 502 for an outage and 503 for a held-back
+call; enrich-all returns what it gathered. A held-back search is a `HeldBack` like IGDB's.
 
 ### Phase 6 — User-Agent
 `services/http_identity.py` used by IGDB, HLTB, Steam and Xbox session headers;

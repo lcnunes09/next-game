@@ -143,3 +143,38 @@ class TestBulkRuns:
     @pytest.mark.parametrize("name", ["enrich_hltb_task", "recheck_unmatched_task"])
     def test_each_hltb_task_runs_inside_one_allowance(self, name):
         assert "call_policy.in_metadata_run" in task_source.decorators(name)
+
+
+@pytest.mark.asyncio
+class TestNothingIsStampedWhenTheSearchDoesNotHappen:
+    async def test_a_held_back_search_leaves_the_game_alone(self, db, monkeypatch):
+        from api.hltb import enrich_game_hltb
+        from tests.conftest import make_game
+
+        game = make_game(db, name="Hades", steam_appid=None, hltb_enriched_at=None, hltb_main=None)
+        monkeypatch.setenv("NG_CALLS_HLTB_DAY_CAP", "4")
+        for _ in range(4):
+            call_policy.record_call("redis://fake", "hltb")
+        patcher, library = _library([HIT])
+        with patcher, pytest.raises(call_policy.HeldBack):
+            await enrich_game_hltb(game, db)
+        assert library.async_search.await_count == 0
+        self._assert_untouched(db, game)
+
+    async def test_a_search_that_keeps_failing_leaves_the_game_alone(self, db, monkeypatch):
+        from api.hltb import enrich_game_hltb
+        from tests.conftest import make_game
+
+        game = make_game(db, name="Hades", steam_appid=None, hltb_enriched_at=None, hltb_main=None)
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "2")
+        patcher, _ = _library(None, None)
+        with patcher, pytest.raises(HltbUnavailable):
+            await enrich_game_hltb(game, db)
+        self._assert_untouched(db, game)
+
+    @staticmethod
+    def _assert_untouched(db, game):
+        db.refresh(game)
+        assert game.hltb_enriched_at is None
+        assert game.hltb_main is None
+        assert not game.hltb_listed_no_data

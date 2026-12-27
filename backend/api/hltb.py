@@ -23,8 +23,9 @@ settings = get_settings()
 
 _sleep = asyncio.sleep
 
-#: howlongtobeatpy loads the home page, its script and a token before each search. One search
-#: is counted as the requests it really makes, so the caps mean what they say.
+#: howlongtobeatpy loads the home page, its script and a token before a search, and keeps the
+#: first two for an hour in newer versions, so a search is two to four requests. It is counted
+#: as four, on purpose: the caps stay on the safe side whichever version is installed.
 SEARCH_REQUESTS = 4
 SEARCH_BY_ID_REQUESTS = SEARCH_REQUESTS + 1
 
@@ -367,7 +368,12 @@ async def enrich_hltb_endpoint(steam_appid: int, db: Session = Depends(get_db)):
     game = db.query(Game).filter(Game.steam_appid == steam_appid).first()
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
-    success = await enrich_game_hltb(game, db)
+    try:
+        success = await enrich_game_hltb(game, db)
+    except call_policy.HeldBack:
+        raise HTTPException(status_code=503, detail="HowLongToBeat is resting or busy right now — try again later.")
+    except HltbUnavailable:
+        raise HTTPException(status_code=502, detail="HowLongToBeat is unavailable right now — try again in a moment.")
     return {
         "success": success,
         "steam_appid": steam_appid,
@@ -384,7 +390,7 @@ async def enrich_all_hltb(db: Session = Depends(get_db)):
     for game in games:
         try:
             success = await enrich_game_hltb(game, db, lane=Lane.BACKGROUND)
-        except RateLimitTimeout:
-            break
+        except (RateLimitTimeout, HltbUnavailable):
+            break  # the rest would be held back or fail the same way; keep what was gathered
         results.append({"appid": game.steam_appid, "success": success})
     return {"enriched": len(results), "results": results}
