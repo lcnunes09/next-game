@@ -17,7 +17,7 @@ import logging
 
 from models import Game, UserGame
 from services import enrichment_state, game_merge, igdb_match, library_cache
-from services import call_guard, call_policy
+from services import call_guard, call_policy, http_identity
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,7 @@ async def get_igdb_token() -> str:
     async with httpx.AsyncClient(timeout=10) as client:
         resp = await client.post(
             IGDB_TOKEN_URL,
+            headers=http_identity.headers(),
             params={
                 "client_id": settings.igdb_client_id,
                 "client_secret": settings.igdb_client_secret,
@@ -118,6 +119,7 @@ async def igdb_query(
                 "Client-ID": settings.igdb_client_id,
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "text/plain",
+                **http_identity.headers(),
             }
             resp = await _post(endpoint, query, headers, lane, timeout)
         except call_policy.CallBlocked as blocked:

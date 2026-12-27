@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from config import get_settings
-from services import call_guard, call_policy, fetch_log, sync_messages
+from services import call_guard, call_policy, fetch_log, http_identity, sync_messages
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -157,6 +157,7 @@ def guard_session(client, budget, redis_url, **hooks) -> None:
     original = client.session.request
 
     async def guarded(method, url, **kwargs):
+        kwargs["headers"] = {**http_identity.headers(), **(kwargs.get("headers") or {})}
         return await call_guard.guarded_call_async(
             redis_url, budget, lambda: original(method, url, **kwargs), **hooks
         )

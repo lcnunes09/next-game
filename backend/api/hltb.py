@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from database import get_db
 from models import Game
 from config import get_settings
-from services import call_guard, call_policy, enrichment_state, igdb_match
+from services import call_guard, call_policy, enrichment_state, http_identity, igdb_match
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
 
 router = APIRouter()
@@ -45,6 +45,16 @@ class _Answer:
         self.status_code = 503 if failed else 200
 
 
+def _use_our_user_agent() -> None:
+    """The library sends one class-level User-Agent with every request, naming the library
+    rather than this app. A library version without it keeps its own."""
+    try:
+        from howlongtobeatpy.HTMLRequests import HTMLRequests
+    except ImportError:
+        return
+    HTMLRequests.USER_AGENT = http_identity.user_agent()
+
+
 async def _guarded_search(search, *, requests: int, lane: Lane, timeout: float, none_is_failure: bool = True):
     """One library call under the shared call rules; returns what the library returned.
 
@@ -52,6 +62,7 @@ async def _guarded_search(search, *, requests: int, lane: Lane, timeout: float, 
     attempt). Raises `HeldBack` (a cap, a rest or an open breaker) or `HltbUnavailable`.
     """
     budget = call_policy.run_budget(settings.redis_url, "hltb")
+    _use_our_user_agent()
 
     async def request() -> _Answer:
         try:

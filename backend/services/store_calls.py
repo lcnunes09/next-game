@@ -22,7 +22,7 @@ from typing import Optional
 import httpx
 
 from config import get_settings
-from services import call_guard, call_policy
+from services import call_guard, call_policy, http_identity
 from services.rate_limiter import Lane, acquire, acquire_async
 
 settings = get_settings()
@@ -42,7 +42,7 @@ def get(service: str, url: str, *, params: dict, lane: Lane, timeout: float, req
     try:
         response = call_guard.guarded_call(
             settings.redis_url, budget,
-            lambda: httpx.get(url, params=params, timeout=request_timeout),
+            lambda: httpx.get(url, params=params, headers=http_identity.headers(), timeout=request_timeout),
             auth_statuses=(),
             retry_on=(httpx.TransportError,),
             sleep=lambda seconds: _sleep(seconds),
@@ -69,7 +69,7 @@ async def get_async(
     try:
         return await call_guard.guarded_call_async(
             settings.redis_url, budget,
-            lambda: client.get(url, params=params),
+            lambda: client.get(url, params=params, headers=http_identity.headers()),
             auth_statuses=(),
             retry_on=(httpx.TransportError,),
             sleep=lambda seconds: _async_sleep(seconds),

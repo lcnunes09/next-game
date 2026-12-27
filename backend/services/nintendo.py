@@ -74,6 +74,9 @@ OWNED_DEVICES_PATH = "/v3/actions/user/fetchOwnedDevices"
 DAILY_SUMMARIES_PATH = "/v2/actions/playSummary/fetchDailySummaries"
 
 #: The Parental Controls app version the requests present themselves as.
+#: This route only answers a caller that looks like the official app, so its
+#: User-Agent is the app's own string and is the one exception to the shared
+#: descriptive one (services/http_identity.py).
 #: Nintendo raises the minimum and answers "400 update_required" when this is
 #: too old (seen Nov-Dec 2026). To update: read the current values in
 #: pynintendoparental's const.py (MOBILE_APP_VERSION / MOBILE_APP_BUILD,

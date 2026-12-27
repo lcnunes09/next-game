@@ -29,7 +29,7 @@ from typing import Optional
 
 from models import User, Game, GamePlatformRef, UserGame
 import platforms
-from services import call_guard, call_policy, completion_capture, sync_messages, sync_state
+from services import call_guard, call_policy, completion_capture, http_identity, sync_messages, sync_state
 from services.library_rollup import compute_auto_status, recompute, upsert_source
 from services.rate_limiter import Lane, RateLimitTimeout, acquire_async
 from config import get_settings
@@ -127,10 +127,10 @@ async def _steam_get(
 
     async def request() -> httpx.Response:
         if client is not None:
-            response = await client.get(url, params=params)
+            response = await client.get(url, params=params, headers=http_identity.headers())
         else:
             async with httpx.AsyncClient(timeout=timeout) as own:
-                response = await own.get(url, params=params)
+                response = await own.get(url, params=params, headers=http_identity.headers())
         if stats is not None and response.status_code == 429:
             stats.rate_limited += 1
         return response
