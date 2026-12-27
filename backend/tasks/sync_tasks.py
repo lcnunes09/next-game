@@ -12,7 +12,7 @@ import logging
 import time
 import logging
 from tasks.celery_app import celery_app
-from services import playtime_snapshots, unlock_backfill
+from services import call_policy, playtime_snapshots, unlock_backfill
 
 logger = logging.getLogger(__name__)
 
@@ -826,6 +826,7 @@ def enrich_pending_games(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict:
 
 
 @celery_app.task(name="tasks.sync_tasks.enrich_igdb_task", bind=True, max_retries=3)
+@call_policy.in_metadata_run
 def enrich_igdb_task(self, batch_size: int = IGDB_ENRICH_BATCH):
     """Enrich unenriched games with IGDB metadata."""
     from database import SessionLocal
@@ -914,6 +915,7 @@ def refresh_stale_igdb_metadata(db, batch_size: int = IGDB_ENRICH_BATCH) -> dict
 
 
 @celery_app.task(name="tasks.sync_tasks.refresh_stale_igdb_metadata_task", bind=True, max_retries=2)
+@call_policy.in_metadata_run
 def refresh_stale_igdb_metadata_task(self, batch_size: int = IGDB_ENRICH_BATCH):
     """Re-fetch IGDB data for games whose confident match is older than
     IGDB_METADATA_STALENESS_DAYS."""
@@ -1569,6 +1571,7 @@ RECHECK_BATCH = 100
 
 
 @celery_app.task(name="tasks.sync_tasks.recheck_unmatched_task", bind=True, max_retries=2)
+@call_policy.in_metadata_run
 def recheck_unmatched_task(self, batch_size: int = RECHECK_BATCH):
     """
     Re-attempts enrichment for games already checked once that came up with
@@ -1783,6 +1786,7 @@ def retrain_models_task(self, trigger: str = "cron"):
 
 
 @celery_app.task(name="tasks.sync_tasks.ingest_catalog_task", bind=True, max_retries=2)
+@call_policy.in_metadata_run
 def ingest_catalog_task(self, limit: int = None):
     """Ingest discover catalog from IGDB (top games by rating). Idempotent; triggers model retrain after."""
     from database import SessionLocal
@@ -1796,6 +1800,10 @@ def ingest_catalog_task(self, limit: int = None):
         enrich_hltb_task.delay()
         enrich_reviews_task.delay()
         return {"status": "ok", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_catalog_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
@@ -1803,6 +1811,7 @@ def ingest_catalog_task(self, limit: int = None):
 
 
 @celery_app.task(name="tasks.sync_tasks.ingest_new_releases_task", bind=True, max_retries=2)
+@call_policy.in_metadata_run
 def ingest_new_releases_task(self):
     """
     Ingest recently released games IGDB has follows/hypes signal for,
@@ -1837,6 +1846,10 @@ def ingest_new_releases_task(self):
         count = run_async(ingest_new_releases(db))
         retrain_models(db, trigger="new_releases_ingest")
         return {"status": "ok", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_new_releases_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
@@ -1844,6 +1857,7 @@ def ingest_new_releases_task(self):
 
 
 @celery_app.task(name="tasks.sync_tasks.ingest_upcoming_releases_task", bind=True, max_retries=2)
+@call_policy.in_metadata_run
 def ingest_upcoming_releases_task(self):
     """
     Ingest not-yet-released games matching the Coming Soon lane's ingest
@@ -1866,6 +1880,10 @@ def ingest_upcoming_releases_task(self):
         # sits right against.
         retrain_models(db, trigger="upcoming_ingest")
         return {"status": "ok", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_upcoming_releases_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
@@ -1915,6 +1933,7 @@ def refresh_recommendations_task(self, steam_id: str):
 
 
 @celery_app.task(name="tasks.sync_tasks.ingest_master_database_task", bind=True, max_retries=2)
+@call_policy.in_metadata_run
 def ingest_master_database_task(self):
     """
     Ingest master game database from IGDB with quality filters.
@@ -1931,6 +1950,10 @@ def ingest_master_database_task(self):
     try:
         count = run_async(ingest_master_database(db, redis_client))
         return {"status": "complete", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_master_database_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         # Mark as failed in Redis
         redis_client.setex("master_db_progress", 3600, "failed")

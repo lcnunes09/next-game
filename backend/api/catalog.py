@@ -18,7 +18,8 @@ from api.deps import current_user
 from api.igdb import IgdbUnavailable, search_igdb_candidates, fetch_igdb_game, _apply_igdb_match
 from models import Game, GamePlatformRef, RecommendationFeedback, SubscriptionCatalogEntry, User, UserGame, UserWishlist
 from schemas import UserGameRead, GameRead, UserGameSourceRead
-from services import enrichment_state
+from services import call_policy, enrichment_state
+from services.call_policy import HeldBack
 from services.game_features import fetch_steam_appdetails
 from services.igdb_match import search_term, cover_image_url
 from services.rate_limiter import Lane, RateLimitTimeout
@@ -394,6 +395,8 @@ async def search_igdb_for_catalog(
         candidates = await search_igdb_candidates(
             search_term(q), limit=8, lane=Lane.INTERACTIVE, timeout=5.0, strict=True
         )
+    except HeldBack as held:
+        raise HTTPException(status_code=503, detail=_held_back_detail("IGDB search", held))
     except RateLimitTimeout:
         raise HTTPException(status_code=503, detail="IGDB search is busy right now — try again in a moment.")
     except IgdbUnavailable:
@@ -440,8 +443,12 @@ async def add_catalog_game_from_igdb(
 
     try:
         igdb_data = await fetch_igdb_game(igdb_id, lane=Lane.INTERACTIVE, timeout=8.0)
+    except HeldBack as held:
+        raise HTTPException(status_code=503, detail=_held_back_detail("IGDB lookup", held))
     except RateLimitTimeout:
         raise HTTPException(status_code=503, detail="IGDB lookup is busy right now — try again in a moment.")
+    except IgdbUnavailable:
+        raise HTTPException(status_code=502, detail="IGDB lookup is unavailable right now — try again in a moment.")
     if igdb_data is None:
         raise HTTPException(status_code=404, detail="That game is no longer on IGDB.")
 
@@ -454,6 +461,13 @@ async def add_catalog_game_from_igdb(
     game = _apply_igdb_match(game, db, igdb_data, confidence=1.0, method="manual")
     db.refresh(game)
     return game
+
+
+def _held_back_detail(what: str, held: HeldBack) -> str:
+    """A held-back call is either a short wait or a rest that lasts hours; say which."""
+    if held.reason in (call_policy.PAUSED, call_policy.DAILY_CAP, call_policy.BREAKER_OPEN):
+        return f"{what} is resting for now to stay within the service's limits — try again later."
+    return f"{what} is busy right now — try again in a moment."
 
 
 def _record_failed_lookup(db: Session, game: Game, source: str, error: Exception) -> str:

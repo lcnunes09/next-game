@@ -703,6 +703,41 @@ class TestAddCatalogGameFromIgdb:
 
         assert response.status_code == 404
 
+    async def test_returns_502_when_igdb_cannot_answer(self, client: AsyncClient, db):
+        from api.igdb import IgdbUnavailable
+
+        make_user(db)
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(side_effect=IgdbUnavailable("down"))):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 502
+        assert "unavailable" in response.json()["detail"]
+
+    @pytest.mark.parametrize("reason,says_resting", [
+        ("paused", True), ("daily_cap", True), ("breaker_open", True), ("throttled", False), ("sync_cap", False),
+    ])
+    async def test_a_held_back_lookup_says_whether_it_is_resting(self, client: AsyncClient, db, reason, says_resting):
+        from services.call_policy import CallBlocked, HeldBack
+
+        make_user(db)
+        held = HeldBack(CallBlocked("igdb", reason))
+        with patch("api.catalog.fetch_igdb_game", new=AsyncMock(side_effect=held)):
+            response = await client.post("/api/catalog/games/from-igdb", json={"igdb_id": 119133})
+
+        assert response.status_code == 503
+        assert ("resting" in response.json()["detail"]) is says_resting
+
+    async def test_a_held_back_search_says_it_is_resting(self, client: AsyncClient, db):
+        from services.call_policy import CallBlocked, HeldBack
+
+        make_user(db)
+        held = HeldBack(CallBlocked("igdb", "paused"))
+        with patch("api.catalog.search_igdb_candidates", new=AsyncMock(side_effect=held)):
+            response = await client.get("/api/catalog/search-igdb", params={"q": "Elden Ring"})
+
+        assert response.status_code == 503
+        assert "resting" in response.json()["detail"]
+
     async def test_returns_503_when_the_rate_limiter_times_out(self, client: AsyncClient, db):
         make_user(db)
         with patch("api.catalog.fetch_igdb_game", new=AsyncMock(side_effect=RateLimitTimeout())):

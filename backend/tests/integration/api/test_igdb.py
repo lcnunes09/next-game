@@ -14,7 +14,7 @@ import httpx
 from httpx import AsyncClient
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from models import Game
 
@@ -123,14 +123,24 @@ class TestIGDBQueryFailures:
         assert route.call_count == 2
         assert _token_cache["token"] is None  # stale token was dropped
 
-    @pytest.mark.parametrize("status", [401, 429, 500])
-    async def test_strict_mode_raises_instead_of_returning_empty(self, status):
-        from api.igdb import igdb_query, IgdbUnavailable, IGDB_API_BASE
+    @pytest.mark.parametrize("status,expected", [
+        (401, "IgdbUnavailable"),
+        (500, "IgdbUnavailable"),
+        (429, "HeldBack"),
+    ])
+    async def test_strict_mode_raises_instead_of_returning_empty(self, status, expected):
+        from api import igdb as igdb_module
+        from api.igdb import igdb_query, IGDB_API_BASE
+        from services.call_policy import HeldBack
 
+        outcome = {"IgdbUnavailable": igdb_module.IgdbUnavailable, "HeldBack": HeldBack}[expected]
         with respx.mock:
             respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(status))
-            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
-                with pytest.raises(IgdbUnavailable):
+            with (
+                patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"),
+                patch("api.igdb._sleep", new=AsyncMock()),
+            ):
+                with pytest.raises(outcome):
                     await igdb_query("games", "fields id;", strict=True)
 
     async def test_strict_mode_wraps_network_errors(self):
@@ -151,15 +161,20 @@ class TestIGDBQueryFailures:
             with pytest.raises(IgdbUnavailable):
                 await igdb_query("games", "fields id;", strict=True)
 
-    async def test_default_mode_still_raises_network_errors(self):
-        """Unchanged behaviour: enrichment relies on the exception to record a
-        failure with back-off instead of marking the game "no match"."""
-        from api.igdb import igdb_query, IGDB_API_BASE
+    async def test_default_mode_raises_when_the_network_keeps_failing(self, monkeypatch):
+        """Enrichment relies on an exception to record a failure with back-off
+        instead of marking the game "no match"."""
+        from api.igdb import igdb_query, IGDB_API_BASE, IgdbUnavailable
+
+        monkeypatch.setenv("NG_CALLS_MAX_ATTEMPTS", "2")  # fewer than the streak that starts a rest
 
         with respx.mock:
             respx.post(f"{IGDB_API_BASE}/games").mock(side_effect=httpx.ConnectError("down"))
-            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
-                with pytest.raises(httpx.ConnectError):
+            with (
+                patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"),
+                patch("api.igdb._sleep", new=AsyncMock()),
+            ):
+                with pytest.raises(IgdbUnavailable):
                     await igdb_query("games", "fields id;")
 
     async def test_default_mode_still_raises_token_failures(self):
@@ -184,13 +199,17 @@ class TestIGDBQueryFailures:
         assert "TOPSECRET" not in str(info.value)
         assert info.value.__cause__ is None
 
-    async def test_default_mode_still_returns_empty_so_background_jobs_keep_going(self):
-        from api.igdb import igdb_query, IGDB_API_BASE
+    async def test_default_mode_raises_on_a_server_error_instead_of_reporting_no_match(self):
+        from api.igdb import igdb_query, IgdbUnavailable, IGDB_API_BASE
 
         with respx.mock:
             respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(500))
-            with patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"):
-                assert await igdb_query("games", "fields id;") == []
+            with (
+                patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"),
+                patch("api.igdb._sleep", new=AsyncMock()),
+            ):
+                with pytest.raises(IgdbUnavailable):
+                    await igdb_query("games", "fields id;")
 
     async def test_search_candidates_passes_strict_to_both_queries(self):
         from api.igdb import search_igdb_candidates

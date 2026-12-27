@@ -20,6 +20,8 @@ an unusable value falls back to the default; each is logged once.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import math
 import os
@@ -106,6 +108,59 @@ class CallBlocked(RuntimeError):
         self.reason = reason
         self.until = until
         super().__init__(f"{service}: call blocked ({reason})")
+
+
+class HeldBack(rate_limiter.RateLimitTimeout):
+    """A metadata call that was not made because the policy held it back.
+
+    It is a `RateLimitTimeout` on purpose: every metadata caller already treats that as
+    "nothing was attempted, try again later" and stamps nothing, which is the right
+    reading of a cap, a rest or an open breaker too.
+    """
+
+    def __init__(self, blocked: CallBlocked):
+        self.service = blocked.service
+        self.reason = blocked.reason
+        self.until = blocked.until
+        super().__init__(f"{blocked.service}: call held back ({blocked.reason})")
+
+
+_run_budgets: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("call_run_budgets", default=None)
+
+
+@contextlib.contextmanager
+def metadata_run():
+    """One enrichment run: every call made inside it shares one allowance per service.
+
+    Outside a run each call has an allowance of its own, so only the daily cap limits it.
+    """
+    token = _run_budgets.set({})
+    try:
+        yield
+    finally:
+        _run_budgets.reset(token)
+
+
+def run_budget(redis_url: Optional[str], service: str) -> "CallBudget":
+    """The current run's allowance for a service, or a fresh one outside a run."""
+    budgets = _run_budgets.get()
+    if budgets is None:
+        return CallBudget(redis_url, service)
+    if service not in budgets:
+        budgets[service] = CallBudget(redis_url, service)
+    return budgets[service]
+
+
+def in_metadata_run(task):
+    """Decorator: run a whole task inside one `metadata_run`."""
+    import functools
+
+    @functools.wraps(task)
+    def wrapper(*args, **kwargs):
+        with metadata_run():
+            return task(*args, **kwargs)
+
+    return wrapper
 
 
 _warned: set[str] = set()
