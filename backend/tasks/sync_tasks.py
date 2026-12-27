@@ -1800,6 +1800,10 @@ def ingest_catalog_task(self, limit: int = None):
         enrich_hltb_task.delay()
         enrich_reviews_task.delay()
         return {"status": "ok", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_catalog_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
@@ -1842,6 +1846,10 @@ def ingest_new_releases_task(self):
         count = run_async(ingest_new_releases(db))
         retrain_models(db, trigger="new_releases_ingest")
         return {"status": "ok", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_new_releases_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
@@ -1872,6 +1880,10 @@ def ingest_upcoming_releases_task(self):
         # sits right against.
         retrain_models(db, trigger="upcoming_ingest")
         return {"status": "ok", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_upcoming_releases_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         raise self.retry(exc=exc, countdown=300)
     finally:
@@ -1938,6 +1950,10 @@ def ingest_master_database_task(self):
     try:
         count = run_async(ingest_master_database(db, redis_client))
         return {"status": "complete", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_master_database_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
         # Mark as failed in Redis
         redis_client.setex("master_db_progress", 3600, "failed")

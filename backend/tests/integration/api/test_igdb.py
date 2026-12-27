@@ -123,19 +123,24 @@ class TestIGDBQueryFailures:
         assert route.call_count == 2
         assert _token_cache["token"] is None  # stale token was dropped
 
-    @pytest.mark.parametrize("status", [401, 429, 500])
-    async def test_strict_mode_raises_instead_of_returning_empty(self, status):
-        from api.igdb import igdb_query, IgdbUnavailable, IGDB_API_BASE
-        from services.rate_limiter import RateLimitTimeout
+    @pytest.mark.parametrize("status,expected", [
+        (401, "IgdbUnavailable"),
+        (500, "IgdbUnavailable"),
+        (429, "HeldBack"),
+    ])
+    async def test_strict_mode_raises_instead_of_returning_empty(self, status, expected):
+        from api import igdb as igdb_module
+        from api.igdb import igdb_query, IGDB_API_BASE
+        from services.call_policy import HeldBack
 
+        outcome = {"IgdbUnavailable": igdb_module.IgdbUnavailable, "HeldBack": HeldBack}[expected]
         with respx.mock:
             respx.post(f"{IGDB_API_BASE}/games").mock(return_value=httpx.Response(status))
             with (
                 patch("api.igdb.acquire_async"), patch("api.igdb.get_igdb_token", return_value="t"),
                 patch("api.igdb._sleep", new=AsyncMock()),
             ):
-                # A 429 or 500 that persists is held back or reported; never "no matches".
-                with pytest.raises((IgdbUnavailable, RateLimitTimeout)):
+                with pytest.raises(outcome):
                     await igdb_query("games", "fields id;", strict=True)
 
     async def test_strict_mode_wraps_network_errors(self):
@@ -156,7 +161,7 @@ class TestIGDBQueryFailures:
             with pytest.raises(IgdbUnavailable):
                 await igdb_query("games", "fields id;", strict=True)
 
-    async def test_default_mode_still_raises_network_errors(self, monkeypatch):
+    async def test_default_mode_raises_when_the_network_keeps_failing(self, monkeypatch):
         """Enrichment relies on an exception to record a failure with back-off
         instead of marking the game "no match"."""
         from api.igdb import igdb_query, IGDB_API_BASE, IgdbUnavailable

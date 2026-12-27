@@ -324,8 +324,8 @@ Retry-After, jittered backoff, rests and the breaker. A task that enriches in bu
 inside `call_policy.metadata_run()`, so its calls share one per-run allowance; a request
 outside a run is limited by the daily cap alone. A call the policy holds back raises
 `call_policy.HeldBack`, a `RateLimitTimeout`, so every existing caller already stops
-cleanly and stamps nothing. A server error that persists is raised as `IgdbUnavailable`
-in every mode (it used to come back as an empty list, which reads as "no matches").
+cleanly and stamps nothing. A server error that persists is no longer returned as an empty list, which reads as "no matches": three failures in a row rest the service for an hour and the call is held back, and a single exhausted run of attempts is raised as `IgdbUnavailable`. The add-from-IGDB and search routes answer 502 for an outage and 503 for a held-back call, and say when the service is resting. An ingest task that is held back ends as `held_back` instead of retrying in five minutes.
+Known gaps, for a later change: post-sync enrichment and the enrichment command run outside a run, so only the daily cap limits them; a second 401 after a fresh token is not stopped early; a 400 or 403 still reads as "no matches" in non-strict mode.
 
 ### Phase 6 — User-Agent
 `services/http_identity.py` used by IGDB, HLTB, Steam and Xbox session headers;
