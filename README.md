@@ -187,6 +187,16 @@ deletes its entries.
   frontend framework's own telemetry is switched off.
 - Your sign-in tokens, to anyone other than the platform they belong to.
 
+## Unofficial platform routes
+
+Xbox, PlayStation, Nintendo Switch and HowLongToBeat have no public API for this
+use, so the app reads them through unofficial routes that can change or be
+restricted at any time. Using them is your responsibility, and a fork's is its
+own. The app keeps its calls light: a pause between calls, a cap per sync and
+per day, and a rest when a service asks it to slow down. See
+[Unofficial routes and call limits](docs/platforms.md#unofficial-routes-and-call-limits);
+`next-game status` shows today's calls per service.
+
 ## More documentation
 
 - [Command reference](docs/commands.md): the `next-game` command, backups and restore.

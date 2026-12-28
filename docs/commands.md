@@ -20,7 +20,7 @@ on your home network, see [lan-access.md](lan-access.md).
 | `next-game down` | Stops and removes the containers; database and model volumes are kept |
 | `next-game rebuild` | Backs up the database, rebuilds exactly what is checked out (any branch, uncommitted changes included, never pulls), and waits. Use it to make localhost match your code |
 | `next-game update` | Same as `rebuild`, but first pulls the latest `main` when you are on a clean `main`. If your secrets come from 1Password and its sign-in has expired, it signs you in itself first (see [Secrets from 1Password](#secrets-from-1password-optional)). Example: `next-game update` |
-| `next-game status` | Lists the containers, the backend's health, and which commit the running app was built from (with a warning when that is not the code checked out), and whether the daily backup is on or off |
+| `next-game status` | Lists the containers, the backend's health, and which commit the running app was built from (with a warning when that is not the code checked out), whether the daily backup is on or off, and each service's platform calls used today against its daily limit (counts only; see [call limits](platforms.md#unofficial-routes-and-call-limits)). Example: `next-game status` |
 | `next-game logs [service]` | Follows the logs (default `backend`) |
 | `next-game restart [service]` | Restarts one service (default `backend`). It does **not** re-read `.env` or 1Password: Docker keeps the values the container was created with. After changing a setting or secret, run `next-game up` instead. Example: `next-game up` |
 | `next-game llm up\|down\|status` | Starts, stops or checks Ollama on its own |
