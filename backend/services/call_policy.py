@@ -353,6 +353,21 @@ def paused_until(redis_url: Optional[str], service: str, *, now: Optional[float]
         return None
 
 
+def breaker_until(redis_url: Optional[str], service: str, *, now: Optional[float] = None) -> Optional[float]:
+    """When the service's circuit breaker (written by services/call_guard.py) closes; None when it is not open."""
+    _spec_for(service)
+    client = _client(redis_url)
+    if client is None:
+        return None
+    now = now if now is not None else time.time()
+    try:
+        raw = client.get(f"calls:{service}:breaker")
+        until = float(raw) if raw is not None else None
+    except (redis.RedisError, ValueError):
+        return None
+    return until if until is not None and until > now else None
+
+
 def pause_level(redis_url: Optional[str], service: str) -> int:
     """How many pauses in a row the service has had (0 when none). Stored so the
     next pause can be longer than the last; the steps themselves come with the retry rules."""
@@ -454,16 +469,21 @@ def wait_for_gap(redis_url: Optional[str], service: str, *, timeout: float = 60.
 # ── Visibility ───────────────────────────────────────────────────────────────
 
 def usage(redis_url: Optional[str], *, now: Optional[float] = None) -> list[dict]:
-    """Per service: calls today, the day cap and a state of ok, slowed or paused."""
+    """Per service: calls today, the day cap and a state: ok, slowed, paused
+    (a rest or an open circuit breaker) or unknown (the count cannot be read)."""
     now = now if now is not None else time.time()
     rows = []
     for service in SERVICES:
         day_cap = limits_for(service).day_cap
         count = calls_today(redis_url, service, now=now)
-        until = paused_until(redis_url, service, now=now)
+        rested = paused_until(redis_url, service, now=now)
+        tripped = breaker_until(redis_url, service, now=now)
+        until = max((t for t in (rested, tripped) if t is not None), default=None)
         if until is not None:
             state = "paused"
-        elif count is not None and count >= SLOWED_SHARE * day_cap:
+        elif count is None:
+            state = "unknown"
+        elif count >= SLOWED_SHARE * day_cap:
             state = "slowed"
         else:
             state = "ok"

@@ -21,15 +21,18 @@ the service at any time. Running the app against them is your responsibility,
 and so is the account you link. If you fork NextGame, the same applies to your
 fork and to whoever uses it.
 
-Because of that, every outbound call goes through one shared policy
-([specs/platform-call-safety.md](../specs/platform-call-safety.md)):
+Because of that, the calls the app builds itself to these services (and to
+Steam and IGDB) go through one shared policy
+([specs/platform-call-safety.md](../specs/platform-call-safety.md)). A few
+requests keep the handling their libraries or routes need; they are listed
+under the User-Agent point below.
 
 - **A pause between calls** for each service, never shorter than its default.
 - **A cap per sync and a cap per day** (UTC). A sync that reaches its cap stops
   and says so; it never reports the sign-in as failed, and nothing is stored as
   "no match" because a call was held back.
 - **Slow-down handling.** When a service says to wait, the app waits as long as
-  it asks, then retries with growing, randomised waits. Repeated slow-downs rest
+  it asks (up to 15 minutes; a longer wait rests the service instead), then retries with growing, randomised waits. Repeated slow-downs rest
   the service for 1 hour, then 6 hours, then until midnight UTC. A run of
   failures opens a circuit breaker for 15 minutes.
 - **A descriptive User-Agent**, `NextGame/<version> (+<address>)`, with no
@@ -45,7 +48,7 @@ ignored. The full table of defaults and maximums is in `.env.example`.
 
 To see how much of each day's allowance has been used, run `next-game status`:
 it lists every service with today's calls, its daily cap and whether it is `ok`,
-`slowed` (80% of the cap used) or `paused` (resting, with the time it resumes).
+`slowed` (80% of the cap used), `paused` (resting or its circuit breaker is open, with the time it resumes) or `unknown` (the count could not be read).
 
 ## How your sign-ins are stored
 

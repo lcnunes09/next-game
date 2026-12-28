@@ -63,7 +63,8 @@ def test_an_unreadable_count_is_said_plainly(monkeypatch):
     monkeypatch.setattr(call_policy, "safe_redis_from_url", lambda url: None)
     code, lines = call_usage_cli.run(["status"], now=NOW)
     assert code == 0
-    assert "count unavailable" in _by_service(lines)["xbox"]
+    row = _by_service(lines)["xbox"]
+    assert "count unavailable" in row and row.rstrip().endswith("unknown")
 
 
 def test_it_prints_nothing_personal():
@@ -76,3 +77,22 @@ def test_it_prints_nothing_personal():
 def test_an_unknown_word_shows_the_usage():
     code, lines = call_usage_cli.run(["now"], now=NOW)
     assert code == 2 and lines == [call_usage_cli.USAGE]
+
+
+def test_an_open_circuit_breaker_shows_as_paused(_fake_redis):
+    _fake_redis.set("calls:hltb:breaker", repr(NOW + 900), ex=900)
+    _, lines = call_usage_cli.run(["status"], now=NOW)
+    assert "paused until 12:15 UTC" in _by_service(lines)["hltb"]
+
+
+def test_a_breaker_that_has_run_out_is_not_shown(_fake_redis):
+    _fake_redis.set("calls:hltb:breaker", repr(NOW - 5))
+    _, lines = call_usage_cli.run(["status"], now=NOW)
+    assert _by_service(lines)["hltb"].rstrip().endswith("ok")
+
+
+def test_the_longer_of_a_rest_and_a_breaker_is_shown(_fake_redis):
+    call_policy.pause("redis://fake", "igdb", 3600, now=NOW)
+    _fake_redis.set("calls:igdb:breaker", repr(NOW + 900), ex=900)
+    _, lines = call_usage_cli.run(["status"], now=NOW)
+    assert "paused until 13:00 UTC" in _by_service(lines)["igdb"]
