@@ -35,7 +35,7 @@ import platforms
 import subscriptions
 from config import get_settings
 from models import GamePlatformRef, PlatformAccount
-from services import call_guard, psn_rate_limit, sync_messages
+from services import call_guard, http_identity, psn_rate_limit, sync_messages
 from services.psn import (
     PSNAuthenticationError, PSNThrottled, PSNUnavailable, _classify_fetch_error, _make_client,
 )
@@ -90,7 +90,11 @@ def _fetch_page(access_token: str, start: int) -> dict:
         with httpx.Client(timeout=20) as client:
             resp = client.get(
                 f"{API_URL}?{query}",
-                headers={"Authorization": f"Bearer {access_token}", "content-type": "application/json"},
+                headers={
+                    **http_identity.headers(),
+                    "Authorization": f"Bearer {access_token}",
+                    "content-type": "application/json",
+                },
             )
     except httpx.TransportError as exc:  # timeouts and dropped connections
         psn_rate_limit.record(settings.redis_url, 1)  # it still reached Sony's server

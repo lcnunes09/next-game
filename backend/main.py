@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from config import get_settings
+from services import http_identity
 from api import platforms as platforms_api, igdb, hltb, library, recommendations, users, llm_router, stats, chat_sessions, dataset, master_db, catalog, reviews, profile, wrap_up
 
 settings = get_settings()
@@ -110,7 +111,7 @@ def _startup_token_check() -> None:
 
 app = FastAPI(
     title="NextGame API",
-    version="1.0.0",
+    version=http_identity.APP_VERSION,
     description="Personal gaming companion — Steam library enrichment & recommendations",
     lifespan=lifespan,
 )

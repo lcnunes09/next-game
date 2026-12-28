@@ -362,6 +362,20 @@ the repository URL is a setting. Nintendo (and PSN if it is set inside the
 library) documented as exceptions. **Tests**: the string has no personal data
 and follows the format; Nintendo's string is unchanged.
 
+**Built (User-Agent)**: `services/http_identity.py` builds `NextGame/<version> (+<repository URL>)`
+from the app version and `NG_CALLS_USER_AGENT_URL` (default: this repository; an unusable value, such
+as one with a login, spaces or a non-http scheme, falls back to the default with one warning). It is
+sent by IGDB (queries and the token request), the Steam Web API, the Steam storefront, SteamSpy and
+review calls, Xbox (added to every guarded session request) and HowLongToBeat (the library keeps one
+class-level string for all its requests; it is replaced with this one, and a library version without
+it is left alone). Documented exceptions: Nintendo, which only answers a caller that looks like the official app;
+PlayStation requests that the PSNAWP library builds with its own string (the PlayStation Plus
+catalogue call is built here and sends ours); and the Xbox sign-in, token-refresh and linking
+calls, which xbox-webapi's own session makes against Microsoft sign-in hosts.
+The version constant must equal the one in `frontend/package.json` (and is the API's reported version);
+a test fails when a release changes one and not the other, and skips when `frontend/` is not present. Other requests (Game Pass catalogue, image checks, embeddings) are not
+platform calls and are unchanged.
+
 ### Phase 7 — Visibility and docs
 Status section, Settings line, `docs/platforms.md`, README note,
 `docs/commands.md` entry. **Tests**: status output lists every service with its
@@ -403,4 +417,5 @@ Each has a recommendation in plain words.
 | 2026-12-27 | Phase 5a: IGDB requests on the shared rules; a persistent server error is no longer read as "no matches" | Claude |
 | 2026-12-27 | Phase 5b: HowLongToBeat searches on the shared rules, counted as the requests they make; a failed search is no longer read as "not listed" | Claude |
 | 2026-12-27 | Phase 5c: Steam storefront, SteamSpy and review calls on the shared rules; an outage is no longer stored as "no tags" | Claude |
+| 2026-12-27 | Phase 6: descriptive User-Agent for every client that can choose one; Nintendo and PlayStation documented as exceptions | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
