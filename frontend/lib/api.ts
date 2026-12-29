@@ -712,8 +712,20 @@ export interface UserProfile {
   /** "console" | "pc" | "ultimate" — null unless has_gamepass */
   gamepass_tier: string | null
   has_ps_plus: boolean
+  auto_pause_enabled: boolean
+  auto_pause_months: number
+  auto_pause_require_other_game: boolean
+  active_window_days: number
   created_at: string
   updated_at: string
+}
+
+export interface AutoPausePreview {
+  would_pause: number
+  would_resume: number
+  skipped_no_date: number
+  active_count: number
+  has_recent_other_game: boolean
 }
 
 export interface UserReview {
@@ -745,6 +757,10 @@ export const updateProfile = (
     has_gamepass?: boolean
     gamepass_tier?: string
     has_ps_plus?: boolean
+    auto_pause_enabled?: boolean
+    auto_pause_months?: number
+    auto_pause_require_other_game?: boolean
+    active_window_days?: number
   }
 ): Promise<UserProfile> =>
   apiFetch(`/api/profile`, {
@@ -752,6 +768,29 @@ export const updateProfile = (
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   })
+
+export const getAutoPausePreview = (params?: {
+  auto_pause_enabled?: boolean
+  auto_pause_months?: number
+  auto_pause_require_other_game?: boolean
+  active_window_days?: number
+}): Promise<AutoPausePreview> => {
+  const qs = new URLSearchParams()
+  if (params?.auto_pause_enabled !== undefined) {
+    qs.set("auto_pause_enabled", String(params.auto_pause_enabled))
+  }
+  if (params?.auto_pause_months !== undefined) {
+    qs.set("auto_pause_months", String(params.auto_pause_months))
+  }
+  if (params?.auto_pause_require_other_game !== undefined) {
+    qs.set("auto_pause_require_other_game", String(params.auto_pause_require_other_game))
+  }
+  if (params?.active_window_days !== undefined) {
+    qs.set("active_window_days", String(params.active_window_days))
+  }
+  const suffix = qs.toString()
+  return apiFetch<AutoPausePreview>(`/api/profile/auto-pause-preview${suffix ? `?${suffix}` : ""}`)
+}
 
 export interface QuestionnaireQuestion {
   id: string

@@ -21,6 +21,7 @@ import {
   getTimeZone, setTimeZone,
 } from "@/lib/api"
 import type { Session } from "@/lib/auth"
+import { ActivitySettingsCard } from "@/components/settings/ActivitySettingsCard"
 import { TimeZoneCard } from "@/components/settings/TimeZoneCard"
 import { NotebookExportCard } from "@/components/settings/NotebookExportCard"
 import { availableTimeZones, deviceTimeZone } from "@/lib/timeZones"
@@ -611,6 +612,11 @@ export function ProfileTab({ session }: { session: Session | null }) {
           deviceZone={deviceTimeZone()}
           onSave={async (zone) => { setTimeZoneValue((await setTimeZone(zone)).time_zone) }}
         />
+      )}
+
+      {/* Activity window & opt-in auto-pause */}
+      {userProfile && (
+        <ActivitySettingsCard profile={userProfile} onSaved={setUserProfile} />
       )}
 
       {/* Game statuses */}
