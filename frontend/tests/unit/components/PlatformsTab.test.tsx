@@ -672,6 +672,20 @@ describe("PlatformsTab", () => {
     expect(screen.getByText(/Nintendo Switch syncs only when you press Sync/i)).toBeInTheDocument()
   })
 
+  it("does not offer Reconnect for Nintendo Switch after a sync that only stopped early", async () => {
+    vi.mocked(api.getPlatforms).mockResolvedValue([
+      platform({
+        platform: "switch", label: "Nintendo Switch", linked: true,
+        sync_last_error: "Nintendo asked the app to slow down. Your link is fine.", sync_outcome: "throttled",
+      }),
+    ])
+
+    render(<PlatformsTab />)
+
+    await waitFor(() => expect(screen.getByText(/your link is fine/i)).toBeInTheDocument())
+    expect(screen.queryByRole("button", { name: /reconnect/i })).not.toBeInTheDocument()
+  })
+
   it("does not offer Reconnect for a sync that only stopped early", async () => {
     vi.mocked(api.getPlatforms).mockResolvedValue([
       platform({

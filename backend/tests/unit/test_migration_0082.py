@@ -62,3 +62,7 @@ def test_downgrade_drops_only_the_column():
     _run(engine, module, "upgrade")
     _run(engine, module, "downgrade")
     assert {c["name"] for c in sa.inspect(engine).get_columns("platform_accounts")} == {"id", "sync_last_error"}
+
+
+def test_the_messages_frozen_in_the_migration_are_the_ones_the_old_list_held():
+    assert set(_load().SIGN_IN_FAILED_MESSAGES) == set(sync_messages.LEGACY_SIGN_IN_MESSAGES)

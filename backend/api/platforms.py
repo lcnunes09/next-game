@@ -264,7 +264,12 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
             "last_sync_at": account.last_sync_at.isoformat()
             if account and account.last_sync_at
             else None,
-            "sync_outcome": account.sync_outcome if account else None,
+            # An unreadable saved sign-in is a failed sign-in even before any sync has run.
+            "sync_outcome": (
+                "sign_in_failed"
+                if account and account.oauth_token is token_crypto.UNREADABLE
+                else account.sync_outcome if account else None
+            ),
             "needs_reconnect": bool(account and account.oauth_token is token_crypto.UNREADABLE),
             "sync_last_error": (
                 sync_messages.TOKEN_UNREADABLE

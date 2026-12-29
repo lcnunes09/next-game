@@ -22,14 +22,27 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-def upgrade() -> None:
-    from services import sync_messages
+# The messages that asked for a new sign-in when this migration was written, kept here as they were
+# so a later rewording elsewhere cannot change what the backfill does.
+SIGN_IN_FAILED_MESSAGES = (
+    "That PlayStation code didn't work — it may be malformed, already used, or expired. Get a fresh one and try again.",
+    'That PlayStation session has expired — link your account again on the Platforms tab.',
+    'The PlayStation authorisation is missing. Link the account again.',
+    'The Xbox authorisation is no longer valid. Link the account again.',
+    'The Xbox authorisation is no longer valid. Select Reconnect to link the account again.',
+    "The saved sign-in for this account can't be read because the encryption key changed. Link the account again.",
+    'This Nintendo Switch link has stopped working — link it again from Settings.',
+    'This Nintendo link has expired or was already used. Start the link again.',
+    "Your PlayStation code has stopped working — most likely it's simply expired, which happens roughly every 10 days. Paste a fresh one to keep syncing.",
+)
 
+
+def upgrade() -> None:
     op.add_column("platform_accounts", sa.Column("sync_outcome", sa.String(16), nullable=True))
     accounts = sa.table("platform_accounts", sa.column("sync_last_error", sa.Text), sa.column("sync_outcome", sa.String))
     op.execute(
         accounts.update()
-        .where(accounts.c.sync_last_error.in_(sorted(sync_messages.LEGACY_SIGN_IN_MESSAGES)))
+        .where(accounts.c.sync_last_error.in_(list(SIGN_IN_FAILED_MESSAGES)))
         .values(sync_outcome="sign_in_failed")
     )
     op.execute(

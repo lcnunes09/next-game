@@ -96,6 +96,7 @@ def test_a_background_sync_skips_an_unreadable_account_and_notes_why(db, monkeyp
 
     assert sync_tasks.run_psn_sync(db, account) == {"skipped": "token_unreadable"}
     assert account.sync_last_error == sync_messages.TOKEN_UNREADABLE
+    assert account.sync_outcome == "sign_in_failed"
 
 
 @pytest.mark.asyncio
@@ -111,6 +112,13 @@ class TestLostKey:
 
         assert psn["linked"] is True and psn["needs_reconnect"] is True
         assert psn["sync_last_error"] == sync_messages.TOKEN_UNREADABLE
+
+    async def test_an_unreadable_sign_in_reads_as_failed_before_any_sync_runs(self, client: AsyncClient, db, monkeypatch):
+        await self._linked_with_a_lost_key(client, db, monkeypatch)
+
+        psn = next(r for r in (await client.get("/api/platforms")).json() if r["platform"] == "playstation")
+
+        assert psn["sync_outcome"] == "sign_in_failed"
 
     async def test_library_sources_show_reconnect_and_the_rest_of_the_app_works(self, client: AsyncClient, db, monkeypatch):
         await self._linked_with_a_lost_key(client, db, monkeypatch)
