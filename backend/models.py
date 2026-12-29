@@ -776,6 +776,12 @@ class UserProfile(Base):
     has_gamepass = Column(Boolean, default=False, nullable=False)
     gamepass_tier = Column(String(10), nullable=True)  # "console" | "pc" | "ultimate"
     has_ps_plus = Column(Boolean, default=False, nullable=False)
+    # Activity window & opt-in auto-pause settings (specs/active-status.md).
+    # Defaults stay conservative for new installs/forks: auto-pause is off.
+    auto_pause_enabled = Column(Boolean, default=False, server_default=text("false"), nullable=False)
+    auto_pause_months = Column(Integer, default=2, server_default="2", nullable=False)
+    auto_pause_require_other_game = Column(Boolean, default=True, server_default=text("true"), nullable=False)
+    active_window_days = Column(Integer, default=7, server_default="7", nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
