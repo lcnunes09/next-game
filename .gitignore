@@ -108,3 +108,6 @@ scripts/subscriptions-spike/*.json
 
 # Stray model output when training is run from the repo root
 /model_artifacts/
+
+# Personal NotebookLM exports — contain full library, notes, and chat history
+exports/
