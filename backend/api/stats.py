@@ -11,12 +11,13 @@ from database import get_db
 from api.deps import current_user
 from models import User, UserGame, Game
 from schemas import LibraryStats, PlayedGameEntry, PatternsRead
+from services import activity
 from services.patterns import build_patterns
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_CACHE_KEY_PREFIX = "stats:v6:"  # v6: keyed by user id, not steam id
+_CACHE_KEY_PREFIX = "stats:v7:"  # v7: active_count + active_window_days
 _STATS_TTL = 300  # 5 minutes
 # Bump the version whenever PatternsRead's shape changes — a stale cached
 # payload would otherwise fail response validation for up to _STATS_TTL.
@@ -231,6 +232,23 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
             genre_counter.update(genres)
     top_genres = [{"genre": g, "count": c} for g, c in genre_counter.most_common(10)]
 
+    # ── Actively Playing count (rolling user-configured window) ───────────────
+    act_settings = activity.load_settings(db, user.id)
+    last_played_rows = (
+        db.query(UserGame.last_played)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
+            UserGame.last_played.isnot(None),
+        )
+        .all()
+    )
+    active_count = sum(
+        1
+        for (lp,) in last_played_rows
+        if activity.is_active(lp, window_days=act_settings.active_window_days)
+    )
+
     # ── Assemble ──────────────────────────────────────────────────────────────
     result = LibraryStats(
         total_games=agg.total_games or 0,
@@ -238,6 +256,8 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
         avg_playtime_hours=round(float(agg.avg_playtime or 0) / 60, 1),
         library_since_year=library_since_year,
         recently_active_count=agg.recently_active or 0,
+        active_count=active_count,
+        active_window_days=act_settings.active_window_days,
         played_count=agg.played_count or 0,
         playing_count=agg.playing_count or 0,
         backlog_count=agg.backlog_count or 0,

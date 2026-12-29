@@ -86,6 +86,12 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.measure_recommendation_outcomes_task",
         "schedule": crontab(hour=7, minute=0),
     },
+    # Daily opt-in auto-pause sweep so games crossing the configured stale
+    # window transition even without a manual sync (specs/active-status.md).
+    "apply-auto-pause-daily": {
+        "task": "tasks.sync_tasks.apply_auto_pause_daily_task",
+        "schedule": crontab(hour=8, minute=0),
+    },
     "enrich-igdb-hourly": {
         "task": "tasks.sync_tasks.enrich_igdb_task",
         "schedule": crontab(minute=0),

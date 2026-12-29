@@ -55,6 +55,23 @@ def bust_stats_cache(user_id: int) -> None:
     library_changed(user_id)
 
 
+def apply_auto_pause_after_sync(db, user_id: int) -> None:
+    """Apply opt-in auto-pause after a platform sync finishes
+    (specs/active-status.md). Never raises: a status sweep must not fail a sync."""
+    from services import activity
+
+    try:
+        counts = activity.apply_auto_pause(db, user_id)
+        if counts["paused"] or counts["resumed"]:
+            db.commit()
+    except Exception:
+        logger.warning("Auto-pause sweep failed after sync for user_id=%s", user_id, exc_info=True)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+
+
 def record_playtime_snapshot(db, user_id: int, platform: str) -> None:
     """Refresh this week's playtime snapshot for one platform after its sync
     (specs/playtime-snapshots.md). Never raises: a snapshot problem must not
@@ -317,6 +334,7 @@ def sync_library_task(self, steam_id: str = None):
         )
         result = {"synced": len(games_raw), "steam_id": target_steam_id}
         record_playtime_snapshot(db, user_id, platforms.STEAM)
+        apply_auto_pause_after_sync(db, user_id)
         enrich_reviews_task.delay()
         enrich_steam_features_task.delay()  # Fetch Steam tags for library games
         embed_game_metadata_task.delay()  # Embed game metadata for semantic similarity
@@ -459,6 +477,7 @@ def run_xbox_sync(db, account) -> dict:
             account.sync_last_error = None
             call_guard.finish_sync(redis_url, "xbox", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.XBOX)
+        apply_auto_pause_after_sync(db, account_user_id)
         kick_details_enrichment()
         return result
     except xbox.XboxAuthExpired as exc:
@@ -521,6 +540,7 @@ def run_psn_sync(db, account) -> dict:
         account.sync_last_error = None
         call_guard.finish_sync(get_settings().redis_url, "psn", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.PLAYSTATION)
+        apply_auto_pause_after_sync(db, account_user_id)
         kick_details_enrichment()
         return result
     except psn.PSNAuthenticationError as exc:
@@ -662,6 +682,7 @@ def run_switch_sync(db, account) -> dict:
         account.sync_last_error = None
         call_guard.finish_sync(get_settings().redis_url, "nintendo", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.SWITCH)
+        apply_auto_pause_after_sync(db, account_user_id)
         kick_details_enrichment()
         return result
     except nintendo.NintendoAuthenticationError as exc:
@@ -1969,5 +1990,18 @@ def measure_recommendation_outcomes_task():
     db = SessionLocal()
     try:
         return measure_outcomes(db)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.apply_auto_pause_daily_task")
+def apply_auto_pause_daily_task():
+    """Daily: apply opt-in auto-pause for users who enabled it (specs/active-status.md)."""
+    from database import SessionLocal
+    from services.activity import run_daily_auto_pause
+
+    db = SessionLocal()
+    try:
+        return run_daily_auto_pause(db)
     finally:
         db.close()

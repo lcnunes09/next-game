@@ -44,15 +44,30 @@ def test_calculate_implicit_score_abandoned():
 
 
 def test_calculate_implicit_score_paused():
-    """Paused game should be neutral or slightly negative."""
-    score = calculate_implicit_score(
+    """Paused status is neutral (0.0 adjustment) — stepping away is not dislike."""
+    paused_score = calculate_implicit_score(
         playtime_minutes=120,
         is_favorite=False,
         personal_rating=None,
         status="paused",
         achievement_progress=0.3,
     )
-    assert -2 < score < 2
+    baseline_score = calculate_implicit_score(
+        playtime_minutes=120,
+        is_favorite=False,
+        personal_rating=None,
+        status="backlog",
+        achievement_progress=0.3,
+    )
+    abandoned_score = calculate_implicit_score(
+        playtime_minutes=120,
+        is_favorite=False,
+        personal_rating=None,
+        status="abandoned",
+        achievement_progress=0.3,
+    )
+    assert paused_score == baseline_score
+    assert paused_score > abandoned_score
 
 
 def test_calculate_implicit_score_no_playtime():

@@ -164,6 +164,12 @@ class UserGameRead(BaseModel):
     personal_rating: Optional[int] = None
     notes: Optional[str] = None
     last_played: Optional[datetime] = None
+    #: Derived at read time from last_played + user_profile.active_window_days
+    #: (see specs/active-status.md). Never stored.
+    active: bool = False
+    #: True when auto-pause is enabled and skipped this unlocked playing row
+    #: because last_played is missing (see specs/active-status.md).
+    auto_pause_skipped_no_date: bool = False
     #: Which platforms this entry has evidence from — "steam", "xbox".
     platforms: list[str] = []
     #: One row per platform this entry is owned on, each with its own
@@ -351,6 +357,8 @@ class LibraryStats(BaseModel):
     avg_playtime_hours: float
     library_since_year: Optional[int] = None   # year of oldest played game
     recently_active_count: int
+    active_count: int = 0
+    active_window_days: int = 7
 
     # Status breakdown
     played_count: int
@@ -513,6 +521,10 @@ class UserProfileUpdate(BaseModel):
     has_gamepass: Optional[bool] = None
     gamepass_tier: Optional[str] = None  # "console" | "pc" | "ultimate"
     has_ps_plus: Optional[bool] = None
+    auto_pause_enabled: Optional[bool] = None
+    auto_pause_months: Optional[int] = Field(default=None, ge=1, le=24)
+    auto_pause_require_other_game: Optional[bool] = None
+    active_window_days: Optional[int] = Field(default=None, ge=1, le=90)
 
 class UserProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -530,8 +542,20 @@ class UserProfileRead(BaseModel):
     has_gamepass: bool = False
     gamepass_tier: Optional[str] = None
     has_ps_plus: bool = False
+    auto_pause_enabled: bool = False
+    auto_pause_months: int = 2
+    auto_pause_require_other_game: bool = True
+    active_window_days: int = 7
     created_at: datetime
     updated_at: datetime
+
+
+class AutoPausePreviewRead(BaseModel):
+    would_pause: int
+    would_resume: int
+    skipped_no_date: int
+    active_count: int
+    has_recent_other_game: bool
 
 class UserReviewCreate(BaseModel):
     game_id: int

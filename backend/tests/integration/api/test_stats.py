@@ -289,7 +289,7 @@ async def test_stats_writes_cache_after_compute(client: AsyncClient, db):
     assert response.status_code == 200
     mock_rc.setex.assert_called_once()
     args, _kw = mock_rc.setex.call_args
-    assert args[0] == f"stats:v6:{user.id}"
+    assert args[0] == f"stats:v7:{user.id}"
     assert args[1] == 300
 
 
@@ -376,4 +376,4 @@ def test_invalidate_clears_the_patterns_key_alongside_stats():
     with patch("api.stats._get_redis", return_value=mock_rc):
         _invalidate(7)
     deleted = {call.args[0] for call in mock_rc.delete.call_args_list}
-    assert deleted == {"stats:v6:7", "patterns:v3:7"}
+    assert deleted == {"stats:v7:7", "patterns:v3:7"}
