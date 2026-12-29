@@ -2,7 +2,7 @@
 
 import { CoverImage } from "@/components/cards/CoverImage"
 import { useState, useEffect, useRef } from "react"
-import { Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
+import { AlertTriangle, Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -1178,6 +1178,15 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 )
               })}
             </div>
+            {userGame?.auto_pause_skipped_no_date && !statusLocked && localStatus === "playing" && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-warning-300">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-400" aria-hidden="true" />
+                <span>
+                  No last-played date on record, so auto-pause skipped this game. Choose a status
+                  above to set it manually.
+                </span>
+              </p>
+            )}
             </div>
           )}
 

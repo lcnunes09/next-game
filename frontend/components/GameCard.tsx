@@ -62,7 +62,7 @@ function GameCardImpl({
   usePortraitCover,
   priority = false,
 }: GameCardProps) {
-  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted, feedback_type } = userGame
+  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted, feedback_type, active, auto_pause_skipped_no_date } = userGame
   const platforms = platformsOf(userGame)
   // Where IGDB says this game is released at all — distinct from `platforms`
   // above, which is only where THIS USER owns it. Shown as IGDB reports it,
@@ -136,7 +136,7 @@ function GameCardImpl({
         "group relative flex flex-col overflow-hidden rounded-xl border border-bg-border bg-bg-card",
         "cursor-pointer transition-all duration-300",
         "hover:border-purple-600/40 hover:shadow-card-hover hover:-translate-y-0.5",
-        status === "playing" && "border-purple-600/30 shadow-purple-glow"
+        Boolean(active) && "border-purple-600/30 shadow-purple-glow"
       )}
     >
       {/* Cover image */}
@@ -263,8 +263,8 @@ function GameCardImpl({
           </div>
         )}
 
-        {/* Playing glow border */}
-        {status === "playing" && (
+        {/* Active glow border */}
+        {active && (
           <div className="absolute inset-0 border-2 border-purple-500/40 rounded-xl pointer-events-none" />
         )}
       </div>
@@ -287,6 +287,19 @@ function GameCardImpl({
             </Badge>
           )}
         </div>
+
+        {/* Highlight unlocked Playing games skipped by auto-pause due to missing last_played */}
+        {auto_pause_skipped_no_date && (
+          <div className="flex">
+            <Badge
+              variant="warning"
+              size="sm"
+              title="No last-played date on record — auto-pause skipped this game"
+            >
+              No play date
+            </Badge>
+          </div>
+        )}
 
         {/* Genres, or a placeholder while details load. Library rows carry
             details_state and always reserve the row; catalog rows do not. */}

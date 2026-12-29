@@ -623,12 +623,14 @@ export function ProfileTab({ session }: { session: Session | null }) {
       <Card className="p-6">
         <SectionHeader title="Game Statuses" className="mb-2" />
         <p className="text-sm text-text-muted mb-4">
-          Statuses are calculated automatically from your Steam data: 0 hours →{" "}
-          <span className="text-text-secondary">Backlog</span>, hours played →{" "}
+          Statuses are calculated automatically from your synced library data across all linked
+          platforms: 0 hours →{" "}
+          <span className="text-text-secondary">Backlog</span>, hours played or achievements →{" "}
           <span className="text-purple-400">Playing</span>, 100% achievements →{" "}
-          <span className="text-green-400">Played</span>. Run{" "}
-          <strong className="text-text-primary">Update Statuses</strong>{" "}to re-apply this logic to
-          your existing library without re-fetching from Steam.
+          <span className="text-green-400">Played</span>{" "}
+          (plus Auto-Pause when enabled above). Run{" "}
+          <strong className="text-text-primary">Update Statuses</strong>{" "}to re-apply this logic
+          without re-syncing.
         </p>
         {recalcResult && (
           <div className="mb-4 flex items-center gap-2 rounded-lg bg-green-500/10 border border-green-500/20 px-3 py-2 text-sm text-green-400">

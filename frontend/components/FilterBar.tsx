@@ -5,12 +5,12 @@ import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
 import { cn } from "@/lib/utils"
-import { STATUS_CONFIG } from "@/lib/statuses"
-import type { GameStatus, SortBy } from "@/types"
+import { ACTIVE_FILTER_CONFIG, STATUS_CONFIG, type VisibleCategoryKey } from "@/lib/statuses"
+import type { LibraryStatusFilter, SortBy } from "@/types"
 
 export interface FilterState {
   search: string
-  status: GameStatus | ""
+  status: LibraryStatusFilter
   sort_by: SortBy
   favorites_only: boolean
   /** "" means every platform. */
@@ -22,7 +22,9 @@ interface FilterBarProps {
   onChange: (filters: FilterState) => void
   totalCount: number
   /** Which status tabs to show; defaults to all if omitted */
-  visibleStatuses?: GameStatus[]
+  visibleStatuses?: VisibleCategoryKey[]
+  /** Live count for the Actively Playing tab (derived from last_played). */
+  activeCount?: number
   /**
    * Platform and subscription tabs worth offering (a Library game can match
    * either kind). Derived from the library by the caller — a tab for
@@ -39,7 +41,7 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: "rating",      label: "Rating" },
 ]
 
-export function FilterBar({ filters, onChange, totalCount, visibleStatuses, availablePlatforms = [] }: FilterBarProps) {
+export function FilterBar({ filters, onChange, totalCount, visibleStatuses, activeCount, availablePlatforms = [] }: FilterBarProps) {
   function set<K extends keyof FilterState>(key: K, value: FilterState[K]) {
     onChange({ ...filters, [key]: value })
   }
@@ -48,8 +50,17 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
     onChange({ ...filters, favorites_only: !filters.favorites_only, status: "" })
   }
 
+  const showActive = !visibleStatuses || visibleStatuses.includes(ACTIVE_FILTER_CONFIG.value)
   const statusItems: SegmentedItem[] = [
     { value: "", label: "All", activeClass: "bg-bg-elevated text-text-primary border-bg-border" },
+    ...(showActive
+      ? [{
+          value: ACTIVE_FILTER_CONFIG.value,
+          label: ACTIVE_FILTER_CONFIG.label,
+          activeClass: ACTIVE_FILTER_CONFIG.activeClass,
+          count: activeCount,
+        }]
+      : []),
     ...STATUS_CONFIG.filter((s) =>
       !visibleStatuses || visibleStatuses.includes(s.value)
     ).map((s) => ({ value: s.value as string, label: s.label, activeClass: s.activeClass })),
@@ -128,7 +139,7 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, avai
               label="Status"
               items={statusItems}
               value={filters.status}
-              onChange={(v) => set("status", v as GameStatus | "")}
+              onChange={(v) => set("status", v as LibraryStatusFilter)}
               // Wraps with the Favorites toggle in the shared flex-wrap row
               // above, rather than scrolling on its own — an
               // `overflow-x-auto` flex child won't actually shrink/scroll

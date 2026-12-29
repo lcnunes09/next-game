@@ -222,4 +222,35 @@ describe("FilterBar", () => {
       expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument()
     })
   })
+
+  describe("Actively Playing tab", () => {
+    it("renders Actively Playing with its count and emits status='active'", async () => {
+      const onChange = vi.fn()
+      render(
+        <FilterBar
+          filters={defaultFilters}
+          onChange={onChange}
+          totalCount={42}
+          activeCount={5}
+        />,
+      )
+      const tab = screen.getByRole("button", { name: /Actively Playing/i })
+      expect(tab).toHaveTextContent("5")
+      await userEvent.click(tab)
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ status: "active" }))
+    })
+
+    it("hides Actively Playing when excluded from visibleStatuses", () => {
+      render(
+        <FilterBar
+          filters={defaultFilters}
+          onChange={vi.fn()}
+          totalCount={42}
+          visibleStatuses={["playing", "backlog"]}
+        />,
+      )
+      expect(screen.queryByRole("button", { name: /Actively Playing/i })).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Playing" })).toBeInTheDocument()
+    })
+  })
 })

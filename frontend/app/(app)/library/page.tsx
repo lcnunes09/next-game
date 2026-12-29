@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo, useCallback, useId } from "react"
 import dynamic from "next/dynamic"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
-import { RefreshCw, Loader2, AlertCircle, Gamepad2, RotateCcw } from "lucide-react"
+import { RefreshCw, Loader2, AlertCircle, AlertTriangle, Gamepad2, RotateCcw, Zap } from "lucide-react"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -14,13 +14,13 @@ import { StatsOverview } from "@/components/StatsOverview"
 import { LibrarySourcesCard } from "@/components/LibrarySourcesCard"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { UserGame, LibraryStats, GameStatus } from "@/types"
+import type { UserGame, LibraryStats } from "@/types"
 import {
   getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, ApiError,
   getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount, type SyncSource,
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
-import { loadVisibleStatuses } from "@/lib/statuses"
+import { loadVisibleStatuses, type VisibleCategoryKey } from "@/lib/statuses"
 import { availablePlatforms, platformsOf, STEAM_PLATFORM } from "@/lib/platforms"
 import { availableSubscriptionFilters, gameMatchesSubscriptionFilter, isSubscriptionFilterValue } from "@/lib/subscriptions"
 import { syncTakesOverPage } from "@/lib/syncSources"
@@ -146,7 +146,8 @@ export default function LibraryPage() {
   // — but never unmounted again afterward, so a later close still gets
   // Dialog's own exit handling normally.
   const [hasOpenedModal, setHasOpenedModal] = useState(false)
-  const [visibleStatuses, setVisibleStatuses] = useState<GameStatus[]>([])
+  const [visibleStatuses, setVisibleStatuses] = useState<VisibleCategoryKey[]>([])
+  const [onlyUndatedPlaying, setOnlyUndatedPlaying] = useState(false)
   /** Shown when POST /sync fails to start; background failures show in the sources card */
   const [syncFailureMessage, setSyncFailureMessage] = useState<string | null>(null)
   // Xbox/PSN — linked, available accounts only (steam is handled separately
@@ -188,6 +189,7 @@ export default function LibraryPage() {
       setGridFading(true)
       if (fadeRef.current) clearTimeout(fadeRef.current)
       fadeRef.current = setTimeout(() => setGridFading(false), 80)
+      if (newFilters.status !== "playing") setOnlyUndatedPlaying(false)
     }
     setFilters(newFilters)
   }, [filters.status])
@@ -216,6 +218,22 @@ export default function LibraryPage() {
     }
   }, [filters.platform])
 
+  const activeGames = useMemo(
+    () => sortGames(allGames.filter((g) => Boolean(g.active)), "last_played"),
+    [allGames]
+  )
+
+  const undatedPlayingGames = useMemo(
+    () => allGames.filter((g) => Boolean(g.auto_pause_skipped_no_date)),
+    [allGames]
+  )
+
+  useEffect(() => {
+    if (undatedPlayingGames.length === 0 && onlyUndatedPlaying) {
+      setOnlyUndatedPlaying(false)
+    }
+  }, [undatedPlayingGames.length, onlyUndatedPlaying])
+
   // ── Client-side filter + search + sort ────────────────────────────────────
   const visibleGames = useMemo(() => {
     // A subscription filter browses the whole catalog, not just what's
@@ -235,25 +253,32 @@ export default function LibraryPage() {
     const afterFavorites = filters.favorites_only
       ? baseGames.filter((g) => g.is_favorite)
       : baseGames
-    const afterStatus = filters.status
-      ? afterFavorites.filter((g) => g.status === filters.status)
-      : afterFavorites
+    const afterStatus =
+      filters.status === "active"
+        ? afterFavorites.filter((g) => Boolean(g.active))
+        : filters.status
+          ? afterFavorites.filter((g) => g.status === filters.status)
+          : afterFavorites
+    const afterUndated =
+      filters.status === "playing" && onlyUndatedPlaying
+        ? afterStatus.filter((g) => Boolean(g.auto_pause_skipped_no_date))
+        : afterStatus
     // A game owned on two platforms matches either filter — it is one entry
     // with two sources, and hiding it under "Xbox" would be a lie. Same
     // logic extends to a subscription: an Xbox game that's also on Game
     // Pass matches both the "Xbox" and "Game Pass" filters.
     const afterPlatform = filters.platform
-      ? afterStatus.filter(
+      ? afterUndated.filter(
           (g) =>
             platformsOf(g).includes(filters.platform) ||
             gameMatchesSubscriptionFilter(g.subscription_sources, filters.platform)
         )
-      : afterStatus
+      : afterUndated
     const afterSearch = filters.search.trim()
       ? afterPlatform.filter((g) => matchesSearch(g, filters.search))
       : afterPlatform
     return sortGames(afterSearch, filters.sort_by)
-  }, [allGames, subscriptionCatalogGames, filters])
+  }, [allGames, subscriptionCatalogGames, filters, onlyUndatedPlaying])
 
   // From the whole library, not the filtered view: deriving these from
   // visibleGames would make the tabs vanish the moment one was selected.
@@ -276,7 +301,7 @@ export default function LibraryPage() {
   const [scrollMargin, setScrollMargin] = useState(0)
   useEffect(() => {
     if (gridRef.current) setScrollMargin(gridRef.current.offsetTop)
-  }, [pageState])
+  }, [pageState, activeGames.length, filters.status, undatedPlayingGames.length])
 
   const rowVirtualizer = useWindowVirtualizer({
     count: rows.length,
@@ -514,7 +539,7 @@ export default function LibraryPage() {
                 variant="ghost"
                 size="sm"
                 className="gap-1.5 text-text-muted hover:text-text-secondary h-8 px-2.5"
-                title="Re-apply status logic to existing data without re-fetching from Steam"
+                title="Re-apply status logic to existing library data without re-syncing"
               >
                 <RotateCcw className={`h-3.5 w-3.5 ${recalculating ? "animate-spin" : ""}`} />
                 {recalculating ? "Updating…" : "Update statuses"}
@@ -624,16 +649,72 @@ export default function LibraryPage() {
           />
         )}
 
-        {/* ── Ready: filters + virtual grid ── */}
+        {/* ── Ready: active shelf + filters + virtual grid ── */}
         {pageState === "ready" && (
           <>
+            {activeGames.length > 0 && (
+              <section aria-label="Actively Playing" className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Zap className="h-4 w-4 text-purple-400" aria-hidden="true" />
+                    <h2 className="font-orbitron text-sm font-semibold uppercase tracking-widest text-text-secondary">
+                      Actively Playing
+                    </h2>
+                    <span className="text-xs text-text-muted">
+                      last {stats?.active_window_days ?? 7}{" "}
+                      {(stats?.active_window_days ?? 7) === 1 ? "day" : "days"} · {activeGames.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                  {activeGames.map((ug) => (
+                    <GameCard
+                      key={`active-${ug.game.id}`}
+                      userGame={ug}
+                      priority
+                      usePortraitCover
+                      onClick={handleCardClick}
+                      onFavoriteToggle={ug.in_library !== false ? handleGameUpdate : undefined}
+                      onWishlistToggle={handleWishlistToggle}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
             <FilterBar
               filters={filters}
               onChange={handleFilterChange}
               totalCount={visibleGames.length}
               visibleStatuses={visibleStatuses.length > 0 ? visibleStatuses : undefined}
+              activeCount={activeGames.length}
               availablePlatforms={platformChoices}
             />
+
+            {filters.status === "playing" && undatedPlayingGames.length > 0 && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-500/30 bg-warning-500/10 px-4 py-3 text-sm text-warning-200"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-warning-400" aria-hidden="true" />
+                  <span>
+                    {undatedPlayingGames.length} Playing{" "}
+                    {undatedPlayingGames.length === 1 ? "game has" : "games have"} no last-played
+                    date, so auto-pause skipped{" "}
+                    {undatedPlayingGames.length === 1 ? "it" : "them"}.
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setOnlyUndatedPlaying((prev) => !prev)}
+                  className="border-warning-500/40 text-warning-200 hover:bg-warning-500/15"
+                >
+                  {onlyUndatedPlaying ? "Show all Playing" : "Show only these"}
+                </Button>
+              </div>
+            )}
 
             {/* Grid wrapper — fades smoothly on status-tab change */}
             <div

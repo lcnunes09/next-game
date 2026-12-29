@@ -60,6 +60,7 @@ export interface IgdbSearchResult {
 }
 
 export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
+export type LibraryStatusFilter = GameStatus | "active" | ""
 export type SortBy = "playtime" | "name" | "rating" | "last_played"
 
 export interface UserGame {
@@ -76,6 +77,10 @@ export interface UserGame {
   personal_rating: number | null
   notes: string | null
   last_played: string | null
+  /** Derived at read time from last_played + user_profile.active_window_days (see specs/active-status.md). */
+  active?: boolean
+  /** True when auto-pause skipped this unlocked playing row because last_played is null. */
+  auto_pause_skipped_no_date?: boolean
   /** Catalog rows only: the game is already in this user's library. */
   in_library?: boolean
   /** Catalog rows only: on the wishlist — independent of in_library, since
@@ -156,6 +161,8 @@ export interface LibraryStats {
   avg_playtime_hours: number
   library_since_year: number | null
   recently_active_count: number
+  active_count?: number
+  active_window_days?: number
 
   // Status breakdown
   played_count: number
