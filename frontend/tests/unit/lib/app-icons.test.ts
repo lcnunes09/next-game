@@ -6,11 +6,9 @@ import { readFileSync, existsSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
-// next/font/google needs the Next build pipeline; stub it so layout.tsx can be imported.
-vi.mock("next/font/google", () => ({
-  Orbitron: () => ({ variable: "orbitron" }),
-  Inter: () => ({ variable: "inter" }),
-}))
+// Stub CSS/font imports so layout.tsx can be imported in Vitest.
+vi.mock("@fontsource-variable/orbitron", () => ({}))
+vi.mock("@fontsource-variable/inter", () => ({}))
 vi.mock("sonner", () => ({ Toaster: () => null }))
 vi.mock("@/app/globals.css", () => ({}))
 
