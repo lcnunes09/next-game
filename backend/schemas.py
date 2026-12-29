@@ -1060,3 +1060,48 @@ class WrapUpRead(BaseModel):
     platforms: List[str]
     has_activity: bool
     cards: List[WrapUpCard]
+
+
+# ── NotebookLM export (specs/notebook-export.md) ──────────────────────
+
+class NotebookExportFileMeta(BaseModel):
+    filename: str
+    size_bytes: int
+
+
+class NotebookExportSummary(BaseModel):
+    generated_at: str
+    total_bytes: int
+    part_count: int
+    files: List[NotebookExportFileMeta]
+    game_count: int
+    wishlist_count: int
+    review_count: int
+    note_count: int
+    recommendation_count: int
+    feedback_count: int
+    chat_session_count: int
+    chat_message_count: int
+
+
+class NotebookExportStatusRead(BaseModel):
+    status: Literal["idle", "running", "done", "error"]
+    progress: int = 0
+    step: str = ""
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    error: Optional[str] = None
+    summary: Optional[NotebookExportSummary] = None
+
+
+class NotebookExportFileContent(BaseModel):
+    filename: str
+    content: str
+    size_bytes: int
+
+
+class NotebookExportPayloadRead(BaseModel):
+    generated_at: str
+    total_bytes: int
+    part_count: int
+    files: List[NotebookExportFileContent]
