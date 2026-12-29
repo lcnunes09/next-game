@@ -1,20 +1,8 @@
 import type { Metadata, Viewport } from "next"
-import { Orbitron, Inter } from "next/font/google"
+import "@fontsource-variable/orbitron"
+import "@fontsource-variable/inter"
 import { Toaster } from "sonner"
 import "./globals.css"
-
-const orbitron = Orbitron({
-  subsets: ["latin"],
-  variable: "--font-orbitron-var",
-  display: "swap",
-  weight: ["400", "500", "600", "700", "800", "900"],
-})
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter-var",
-  display: "swap",
-})
 
 export const metadata: Metadata = {
   title: "NextGame — Your Gaming Companion",
@@ -39,7 +27,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${orbitron.variable} ${inter.variable} dark`}>
+    <html lang="en" className="dark">
       <body className="bg-bg-base text-text-primary font-inter antialiased">
         {children}
         {/*

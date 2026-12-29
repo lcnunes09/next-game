@@ -712,7 +712,7 @@ The library page uses `@tanstack/react-virtual` (`useVirtualizer`). Game cards a
 - **Grids**: covers `grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4`; list cards `grid-cols-1 lg:grid-cols-2 gap-4`; stat cards `grid-cols-2 md:grid-cols-4 gap-3`.
 - Inline `style` only for virtualiser geometry (`@tanstack/react-virtual`), the transform inside `ui/progress`, and the two long-running-ingestion bars (Catalog, Master Database) whose moving shimmer overlay `ui/progress` has no slot for. Every other progress bar uses `ui/progress`.
 - `scripts/check-styles.sh` greps for all of the above and runs in lint-staged (`CHECK_LAYOUT=1` adds the shell/width rules).
-- Fonts load via `next/font/google` into `--font-orbitron-var` / `--font-inter-var`; the `font-orbitron` / `font-inter` utilities come from the `@theme` block.
+- Fonts are self-hosted via `@fontsource-variable/orbitron` and `@fontsource-variable/inter` (imported in `frontend/app/layout.tsx`) so builds work offline without fetching from Google Fonts; the `font-orbitron` / `font-inter` utilities come from the `@theme` block in `frontend/app/globals.css`.
 
 ### Visible statuses persistence
 

@@ -87,10 +87,10 @@
   /* Tailwind v4 builds `font-*` utilities from the `--font-*` namespace —
      these were declared as `--font-family-*` (the v3 name), so `font-orbitron`
      never emitted any CSS and every "Orbitron" heading actually rendered in
-     Inter. The next/font variables are `--font-*-var` so the token and the
-     loaded font can't collide on <html>. */
-  --font-orbitron: var(--font-orbitron-var), sans-serif;
-  --font-inter: var(--font-inter-var), sans-serif;
+     Inter. Fonts are self-hosted via @fontsource-variable/* so Docker builds
+     never depend on Google Fonts at build time. */
+  --font-orbitron: "Orbitron Variable", "Orbitron", sans-serif;
+  --font-inter: "Inter Variable", "Inter", sans-serif;
   --shadow-purple-glow: 0 0 20px rgba(124, 58, 237, 0.4);
   --shadow-purple-glow-lg: 0 0 40px rgba(124, 58, 237, 0.3), 0 0 80px rgba(124, 58, 237, 0.1);
   --shadow-green-glow: 0 0 20px rgba(34, 197, 94, 0.4);
@@ -149,9 +149,6 @@
 
 @layer base {
   :root {
-    /* Fallbacks for when next/font's variables aren't on <html> (tests). */
-    --font-orbitron-var: "Orbitron", sans-serif;
-    --font-inter-var: "Inter", sans-serif;
     /* Height reserved for the fixed mobile bottom nav. The app shell pads
        <main> by it; it collapses to 0 once the bar hides at `md`. */
     --bottom-nav: var(--spacing-bottom-nav);
