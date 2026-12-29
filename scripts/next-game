@@ -7,7 +7,8 @@ set -euo pipefail
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 REPO="${NG_REPO:-$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)}"
 
-APP_SERVICES=(frontend backend celery celery-sync celery-beat)
+BACKEND_SERVICES=(backend celery celery-sync celery-beat)
+APP_SERVICES=(frontend "${BACKEND_SERVICES[@]}")
 # Every service in docker-compose.yml, for the help screen; a test keeps the
 # two lists the same.
 ALL_SERVICES=(postgres redis ollama embedder "${APP_SERVICES[@]}")
@@ -329,64 +330,105 @@ display_path() {
   fi
 }
 
-help_section() { printf '\n%s%s%s\n' "$C_SECTION" "$1" "$C_OFF"; }
+# Help rendering state; populated by usage(), cmd_help(), and cmd_help_for_command().
+C_SECTION="" C_CMD="" C_EXAMPLE="" C_WARN="" C_OFF=""
+HELP_MODE="short"
+HELP_FILTER=""
+HELP_PENDING_SECTION=""
+HELP_MATCHED=0
 
-# help_cmd "<name and options>" "<example>" "<description line>"...
-# A line that starts with WARNING: is shown in red. The example is shown as
-# "Example: next-game <example>" in a different color.
+help_section() {
+  if [[ "$HELP_MODE" == short ]]; then
+    printf '\n%s%s%s\n' "$C_SECTION" "$1" "$C_OFF"
+  else
+    HELP_PENDING_SECTION="$1"
+  fi
+}
+
+help_matches_filter() {
+  local id="$1" filter="$2"
+  [[ -z "$filter" || "$id" == "$filter" || "$id" == "$filter "* ]]
+}
+
+# help_cmd "<id>" "<signature>" "<example>" "<short summary>" "<short warning>" "<long line>"...
+# A line that starts with WARNING: is shown in red. Example lines are shown in cyan.
 help_cmd() {
-  local signature="$1" example="$2" line
-  shift 2
+  local id="$1" signature="$2" example="$3" short_summary="$4" short_warning="$5"
+  shift 5
+  if [[ -n "$HELP_FILTER" ]] && ! help_matches_filter "$id" "$HELP_FILTER"; then
+    return 0
+  fi
+  HELP_MATCHED=1
+  if [[ -n "$HELP_PENDING_SECTION" ]]; then
+    printf '\n%s%s%s\n' "$C_SECTION" "$HELP_PENDING_SECTION" "$C_OFF"
+    HELP_PENDING_SECTION=""
+  fi
   printf '  %s%s%s\n' "$C_CMD" "$signature" "$C_OFF"
-  for line in "$@"; do
-    if [[ "$line" == WARNING:* ]]; then
-      printf '      %s%s%s\n' "$C_WARN" "$line" "$C_OFF"
-    else
-      printf '      %s\n' "$line"
+  if [[ "$HELP_MODE" == short ]]; then
+    printf '      %s\n' "$short_summary"
+    if [[ -n "$short_warning" ]]; then
+      printf '      %s%s%s\n' "$C_WARN" "$short_warning" "$C_OFF"
     fi
-  done
-  printf '      %sExample: next-game %s%s\n' "$C_EXAMPLE" "$example" "$C_OFF"
+    printf '      %sExample: next-game %s%s\n' "$C_EXAMPLE" "$example" "$C_OFF"
+  else
+    local line printed_primary=0
+    for line in "$@"; do
+      if [[ "$line" == "Example: next-game $example" ]]; then
+        printed_primary=1
+      fi
+      if [[ "$line" == WARNING:* ]]; then
+        printf '      %s%s%s\n' "$C_WARN" "$line" "$C_OFF"
+      elif [[ "$line" == "Example: "* ]]; then
+        printf '      %s%s%s\n' "$C_EXAMPLE" "$line" "$C_OFF"
+      else
+        printf '      %s\n' "$line"
+      fi
+    done
+    if (( printed_primary == 0 )); then
+      printf '      %sExample: next-game %s%s\n' "$C_EXAMPLE" "$example" "$C_OFF"
+    fi
+  fi
 }
 
 # Every command that main() accepts must be listed here; the test suite fails
 # when one is missing, or when a destructive one loses its WARNING.
-usage() {
-  setup_colors "${1:-1}"
-  printf 'Usage: next-game <command> [options]\n'
-  local services_text
-  printf -v services_text '%s, ' "${ALL_SERVICES[@]}"
-  services_text="${services_text%, }"
-  printf 'Services: %s\n' "$services_text"
-  printf 'Where a command takes a [service] (restart, logs), use one of these names.\n'
-
+render_help_catalog() {
   help_section "Run the app"
-  help_cmd "up [--no-llm]" "up --no-llm" \
+  help_cmd "up" "up [--no-llm]" "up --no-llm" \
+    "Start the app and wait for health; re-reads .env or 1Password." "" \
     "Start the app and wait until the backend is healthy. Also the way to apply" \
     "a changed .env or 1Password value: up re-reads .env and 1Password and" \
     "recreates the containers that changed." \
     "--no-llm leaves the Ollama container stopped."
-  help_cmd "down" "down" \
+  help_cmd "down" "down" "down" \
+    "Stop and remove the containers (data volumes are kept)." "" \
     "Stop and remove the containers. Data volumes are kept."
-  help_cmd "restart [service]" "restart celery" \
+  help_cmd "restart" "restart [service]" "restart celery" \
+    "Restart one service (default: backend) and wait if backend." \
+    "WARNING: does not re-read .env or 1Password; run next-game up instead." \
     "Restart one service (default: backend) and wait if it is the backend." \
     "WARNING: restart does not re-read .env or 1Password;" \
     "run next-game up to apply a changed setting or secret."
-  help_cmd "status" "status" \
+  help_cmd "status" "status" "status" \
+    "Show containers, build commit, daily backup, and platform calls today." "" \
     "Show every container, the backend's health, which commit the running" \
     "app was built from, whether the daily backup is on or off, and how many" \
     "platform calls each service has used today against its daily limit."
-  help_cmd "logs [service...]" "logs backend celery" \
+  help_cmd "logs" "logs [service...]" "logs backend celery" \
+    "Follow container logs (default: backend)." "" \
     "Follow the logs (default: backend). Ctrl+C stops following."
-  help_cmd "llm up|down|status" "llm down" \
+  help_cmd "llm" "llm up|down|status" "llm down" \
+    "Start, stop, or check the Ollama container." "" \
     "Start, stop or check the Ollama container on its own."
-  help_cmd "ai on|off|status" "ai off" \
+  help_cmd "ai" "ai on|off|status" "ai off" \
+    "Turn AI features and Ollama on or off." "" \
     "Turn the AI (chat, mood search, AI explanations, review check) on or off." \
     "Off stops Ollama and keeps it stopped, so no model is run or kept in" \
     "memory; the rest of the app works the same. Your data and the downloaded" \
     "model are kept. On by default. If the secrets come from 1Password and you" \
     "are not signed in, the command stops, changes nothing and says what to do."
-
-  help_cmd "daily-sync on|off|status" "daily-sync status" \
+  help_cmd "daily-sync" "daily-sync on|off|status" "daily-sync status" \
+    "Turn daily Xbox and PlayStation sync on or off." "" \
     "Xbox and PlayStation sync once a day by themselves (about 07:15 and 07:30 UTC," \
     "never in the quiet hours 01:00 to 06:00 UTC), so play can be placed on a day." \
     "It runs only while the app is running; a day it missed is not made up." \
@@ -394,8 +436,8 @@ usage() {
     "expired is skipped until you link again. Off means they sync only when you" \
     "press Sync. On by default. status shows the setting and each platform's last" \
     "scheduled run (counts only)."
-
-  help_cmd "secrets on|off|status" "secrets on" \
+  help_cmd "secrets" "secrets on|off|status" "secrets on" \
+    "Use 1Password instead of .env for secrets (optional)." "" \
     "This is optional. Get your secrets (API keys, the auth secrets, the token key) from" \
     "1Password instead of the .env file. When on, the commands that start the app" \
     "run through 'op run' with the references in .env.tpl, so the values are only" \
@@ -406,56 +448,82 @@ usage() {
     "which reads every reference in .env.tpl once and keeps nothing." \
     "Off by default: without it, .env works as before." \
     "Nothing is read from 1Password when you turn this on or off."
-  help_cmd "dev frontend|backend" "dev frontend" \
+  help_cmd "dev" "dev frontend|backend" "dev frontend" \
+    "Start the frontend or backend dev server outside Docker." "" \
     "Start the frontend (Next.js) or backend (uvicorn) dev server on this PC," \
     "outside Docker. Gets its secrets from 1Password when 'secrets on' is set."
-
-  help_cmd "lan on <address>|off|status" "lan on 192.168.1.50" \
+  help_cmd "lan" "lan on <address>|off|status" "lan on 192.168.1.50" \
+    "Allow home network access to http://<address>:$FRONTEND_PORT." "" \
     "Let another device on your home network open the app at" \
     "http://<address>:$FRONTEND_PORT. Only the app is opened; the database, Redis," \
     "Ollama and the backend stay on this PC. Off by default. See docs/lan-access.md."
 
   help_section "Rebuild after code changes"
-  help_cmd "rebuild" "rebuild" \
-    "Back up the database, rebuild exactly what is checked out (any branch," \
-    "uncommitted changes included, never pulls) and wait. Use it to make" \
-    "localhost match your code."
-  help_cmd "update" "update" \
+  help_cmd "rebuild" "rebuild [frontend|backend|all]" "rebuild frontend" \
+    "Rebuild checked-out code without pulling (frontend, backend, or all)." "" \
+    "Rebuild exactly what is checked out (any branch, uncommitted changes" \
+    "included, never pulls) to make localhost match your code." \
+    "frontend: runs compose up -d --build --no-deps frontend to rebuild only" \
+    "the frontend container; skips database backup, backend health wait, and" \
+    "token encryption." \
+    "backend: backs up the database, rebuilds backend and Celery workers" \
+    "(${BACKEND_SERVICES[*]}), leaves frontend untouched, waits for health," \
+    "and encrypts any plain-text tokens." \
+    "all (default): backs up the database, rebuilds all app services" \
+    "(${APP_SERVICES[*]}), waits for health, and encrypts any plain-text tokens." \
+    "Example: next-game rebuild frontend" \
+    "Example: next-game rebuild backend" \
+    "Example: next-game rebuild"
+  help_cmd "update" "update" "update" \
+    "Back up, pull clean main, rebuild all services, and encrypt tokens." "" \
     "Same as rebuild, but first pulls the latest main when you are on a" \
     "clean main. With secrets from 1Password turned on and your 1Password" \
     "sign-in expired, it signs you in itself (it asks for your password) and" \
     "carries on; if that fails it stops first and says what to do."
 
   help_section "Backups (the database's safety; all run on this computer)"
-  help_cmd "backup [now]" "backup" \
+  help_cmd "backup" "backup [now]" "backup" \
+    "Save a verified copy of the database to $(display_path "$BACKUP_DIR")." "" \
     "Save a verified copy of the database to $(display_path "$BACKUP_DIR")." \
     "The other backup commands below all start with: next-game backup"
-  help_cmd "backup keep [N]" "backup keep 7" \
+  help_cmd "backup keep" "backup keep [N]" "backup keep 7" \
+    "Show or set how many backups are kept (default 5)." \
+    "WARNING: lowering it deletes older backups at the next backup or prune." \
     "Show or set how many backups are kept (default 5)." \
     "WARNING: lowering it deletes the older backups at the next backup or prune."
-  help_cmd "backup prune [--keep N]" "backup prune --keep 3" \
+  help_cmd "backup prune" "backup prune [--keep N]" "backup prune --keep 3" \
+    "Delete oldest backups, keeping the newest N." \
+    "WARNING: deletes backup files (pre-restore and pre-wipe copies are kept)." \
     "Delete the oldest backups, keeping the newest N (default the keep" \
     "setting). Skips anything that does not read back." \
     "WARNING: deletes backup files. Backups from before a restore or wipe are kept."
-  help_cmd "backup schedule on|off|status" "backup schedule on" \
+  help_cmd "backup schedule" "backup schedule on|off|status" "backup schedule on" \
+    "Enable, disable, or check daily backups via cron." "" \
     "Back up automatically once a day (needs cron running)."
-  help_cmd "backup run-scheduled" "backup run-scheduled" \
+  help_cmd "backup run-scheduled" "backup run-scheduled" "backup run-scheduled" \
+    "Hourly cron target; saves a backup when none is under 23 hours old." "" \
     "What the schedule runs every hour; it saves a backup only when none is" \
     "under 23 hours old. You rarely need to run it yourself."
-  help_cmd "backup offsite on <folder>|off|status|now" "backup offsite on /mnt/c/Users/me/next-game-backups" \
+  help_cmd "backup offsite" "backup offsite on <folder>|off|status|now" "backup offsite on /mnt/c/Users/me/next-game-backups" \
+    "Copy backups to another folder (such as Windows /mnt/c/...)." "" \
     "Also copy every backup to another folder, such as one on Windows" \
     "(/mnt/c/...). 'now' copies the ones still missing. Nothing is deleted there."
-  help_cmd "backup restore <file>" "backup restore ~/next-game-backups/nextgame-20261220-030000.dump" \
+  help_cmd "backup restore" "backup restore <file>" "backup restore ~/next-game-backups/nextgame-20261220-030000.dump" \
+    "Replace the database from a backup (backs up first, asks confirmation)." \
+    "WARNING: replaces everything currently in the database." \
     "Replace the database with a backup. Backs up first and asks you to type" \
     "the database name." \
     "WARNING: everything in the database now is replaced by the backup."
-  help_cmd "backup wipe" "backup wipe" \
+  help_cmd "backup wipe" "backup wipe" "backup wipe" \
+    "Start over with an empty database (backs up first, asks confirmation)." \
+    "WARNING: deletes every table and row in the database." \
     "Start over with an empty database. Backs up first and asks you to type" \
     "the database name." \
     "WARNING: deletes every table and row in the database."
 
   help_section "Your data (every command here starts with: next-game data)"
-  help_cmd "data chat status|report|on|off|export [folder]|candidates [folder]|delete" "data chat report" \
+  help_cmd "data chat" "data chat status|report|on|off|export [folder]|candidates [folder]|delete" "data chat report" \
+    "Inspect, toggle, export, or delete local chat learning data." "" \
     "The AI chat keeps your questions, its answers and your thumbs on this computer" \
     "only, so its quality can be measured. Nothing is sent anywhere." \
     "status: whether it is on, and how many answers and notes are kept (counts only)." \
@@ -470,12 +538,14 @@ usage() {
     "Example: next-game data chat candidates" \
     "delete: remove all of them, after you type delete, and the exported files in" \
     "the default folder. Exports saved in another folder are left for you to remove."
-  help_cmd "data chat glossary [delete <word>|clear]" "data chat glossary delete binned" \
+  help_cmd "data chat glossary" "data chat glossary [delete <word>|clear]" "data chat glossary delete binned" \
+    "List, delete, or clear custom words taught to the chat." "" \
     "The words you taught the chat (for example 'binned' meaning abandoned games)." \
     "With no word it lists them; delete removes one; clear removes all of them," \
     "after you type clear. They are also removed by data chat delete and kept off" \
     "while chat learning is off."
-  help_cmd "data playtime status|delete" "data playtime status" \
+  help_cmd "data playtime" "data playtime status|delete" "data playtime status" \
+    "Show counts for or delete local playtime history." "" \
     "The app records each game's total playtime once a week (and after each sync)" \
     "on this computer only, so a year wrap-up can later show hours per month." \
     "Switch games keep only the days they were played (no hours), so a year wrap-up" \
@@ -486,7 +556,8 @@ usage() {
     "delete: remove the whole history, including Switch play days and play" \
     "changes, after you type delete. It cannot be rebuilt for past weeks; backups" \
     "made earlier keep their own copy. To remove it: next-game data playtime delete"
-  help_cmd "data unlock-dates start [--anytime]|pause|resume|stop|status" "data unlock-dates status" \
+  help_cmd "data unlock-dates" "data unlock-dates start [--anytime]|pause|resume|stop|status" "data unlock-dates start" \
+    "Slowly backfill missing achievement/trophy unlock dates." "" \
     "Steam and PlayStation keep the date of each achievement or trophy only for games" \
     "you opened or finished, so the year wrap-up calendar and streaks lack dates for" \
     "older games. This fetches the rest slowly in the background, a few games every" \
@@ -500,8 +571,9 @@ usage() {
     "pause keeps its place and resume continues; stop ends the run and keeps the dates" \
     "already fetched, and start later continues with the rest." \
     "status shows the state, how many games are dated and how many wait (counts only)." \
-    "Example: next-game data unlock-dates start"
-  help_cmd "data achievements <game>|--all [--apply]" "data achievements \"Portal 2\"" \
+    "Example: next-game data unlock-dates status"
+  help_cmd "data achievements" "data achievements <game>|--all [--apply]" "data achievements \"Portal 2\"" \
+    "Recheck Steam achievement totals (dry-run unless --apply)." "" \
     "Ask Steam again about achievement totals. With a game (part of its name, in" \
     "quotes if it has spaces, or its Steam app id) it checks that one game; use it" \
     "when a game you finished shows below 100%: a sync that Steam rejected or" \
@@ -521,7 +593,8 @@ usage() {
     "Steam's list of offered achievements is remembered for a day, so one a developer" \
     "added very recently may be left out until the next day's sync or run." \
     "Example: next-game data achievements --all --apply"
-  help_cmd "data enrichment status|retry <game>" "data enrichment status" \
+  help_cmd "data enrichment" "data enrichment status|retry <game>" "data enrichment status" \
+    "Inspect or retry failed IGDB and HowLongToBeat lookups." "" \
     "A game's genres, play-time estimates and IGDB rating come from IGDB and" \
     "HowLongToBeat. A lookup that fails is retried with growing waits (15 minutes," \
     "1, 4 and 12 hours) and given up on after the fifth failure, so a game never loads" \
@@ -530,20 +603,24 @@ usage() {
     "error, never a message). retry starts one game over and asks both sites right" \
     "now, printing what each said; <game> is part of its name (in quotes if it has" \
     "spaces) or the number status shows. It prints game names. Needs the app running."
-  help_cmd "data recs-compare [folder]" "data recs-compare" \
+  help_cmd "data recs-compare" "data recs-compare [folder]" "data recs-compare" \
+    "Compare recommendation rankers on your library (read-only)." "" \
     "Check whether a heavier ranking method would pick your games better than the" \
     "simple one the app uses today, using your own library and history. It only" \
     "reads: nothing in the database changes. Saves a plain-language report as a" \
     "file in a folder outside the repository (default ~/next-game-recs-reports)," \
     "with counts and scores only, no game names. The app must be running."
-  help_cmd "data wrap-up-coverage [year]" "data wrap-up-coverage 2026" \
+  help_cmd "data wrap-up-coverage" "data wrap-up-coverage [year]" "data wrap-up-coverage 2026" \
+    "Show data coverage behind each year wrap-up card (read-only)." "" \
     "Shows, for each year wrap-up card, what its numbers stand on (measured," \
     "dated_evidence, lifetime or none), its status, how many games or days sit" \
     "behind it and its sample floor, so you can see why a card shows a chart or" \
     "a 'not enough data yet' line. It only reads: nothing is changed or saved." \
     "Counts only, no game names. Default year: this year. The app must be running."
+
   help_section "Temporary checks (each is removed once its question is answered)"
-  help_cmd "debug switch-history" "debug switch-history" \
+  help_cmd "debug switch-history" "debug switch-history" "debug switch-history" \
+    "A temporary check of how far back Switch play history goes." "" \
     "A temporary check, removed once its question is answered. Asks Nintendo how" \
     "far back its play history goes for your linked Switch, to learn whether games" \
     "played before the console was paired can be imported. It only reads: nothing" \
@@ -551,7 +628,8 @@ usage() {
     "between asks), prints counts only (no game names, ids or sign-in details) and" \
     "ends with one conclusion line. Run it after playing a Switch game, as an empty" \
     "history right after pairing says nothing. Needs the app running and the Switch linked."
-  help_cmd "debug xbox-mythic" "debug xbox-mythic" \
+  help_cmd "debug xbox-mythic" "debug xbox-mythic" "debug xbox-mythic" \
+    "A temporary check of Xbox Mythic Achievement fields." "" \
     "A temporary check, removed once its question is answered. Asks Xbox what it" \
     "tells this app about Mythic Achievements, so the year wrap-up card can count" \
     "them. It reads the title history and the achievements of up to five of your" \
@@ -562,11 +640,15 @@ usage() {
     "sign-in details). It keeps nothing except the" \
     "refreshed Xbox sign-in that Microsoft hands back, as every sync does." \
     "Needs the app running and Xbox linked."
+
   help_section "Sign-in tokens and the key"
-  help_cmd "encrypt-tokens" "encrypt-tokens" \
+  help_cmd "encrypt-tokens" "encrypt-tokens" "encrypt-tokens" \
+    "Back up and encrypt any plain-text platform sign-in tokens." "" \
     "Back up, then encrypt any platform sign-in tokens still stored as plain" \
     "text. Safe to run again. update and rebuild already do this for you."
-  help_cmd "key status|show [--force]|saved|new [--force]|rotate|prune" "key status" \
+  help_cmd "key" "key status|show [--force]|saved|new [--force]|rotate|prune" "key status" \
+    "Manage the key that encrypts stored platform sign-ins." \
+    "WARNING: losing or replacing the key forces platforms to be re-linked." \
     "The key that encrypts your Xbox, PlayStation and Switch sign-ins lives in" \
     "$(display_path "$KEY_FILE"), never in the database or the backups." \
     "status: key fingerprints, whether you marked it saved, how many tokens are encrypted." \
@@ -581,14 +663,114 @@ usage() {
     "older backups may still need."
 
   help_section "Setup and help"
-  help_cmd "install" "install" \
+  help_cmd "install" "install" "install" \
+    "Link next-game and next-game-update into $(display_path "$BIN_DIR")." "" \
     "Link next-game and next-game-update into $(display_path "$BIN_DIR")." \
     "An existing file with either name there is kept as <name>.bak."
-  help_cmd "help" "help" \
-    "Show this help (also -h and --help)."
+  help_cmd "help" "help [command]" "help rebuild" \
+    "Show this summary, or detailed help for one command." "" \
+    "Without a command, prints the short overview (same as -h and --help)." \
+    "With a command (or with '<command> --help'), prints its full description."
+}
+
+usage() {
+  setup_colors "${1:-1}"
+  printf 'Usage: next-game <command> [options]\n'
+  printf "Run 'next-game <command> --help' (or 'next-game help <command>') for full details.\n"
+  local services_text
+  printf -v services_text '%s, ' "${ALL_SERVICES[@]}"
+  services_text="${services_text%, }"
+  printf 'Services: %s\n' "$services_text"
+  printf 'Where a command takes a [service] (restart, logs), use one of these names.\n'
+
+  HELP_MODE=short
+  HELP_FILTER=""
+  HELP_PENDING_SECTION=""
+  HELP_MATCHED=0
+  render_help_catalog
 
   printf '\nWhen the backend is still not healthy after %ss, it is restarted,\n' "$HEALTH_TIMEOUT"
   printf 'at most %s times, before giving up.\n' "$MAX_RESTARTS"
+  printf "Run 'next-game <command> --help' for full details on any command.\n"
+}
+
+args_have_help() {
+  local arg
+  for arg in "$@"; do
+    [[ "$arg" == -h || "$arg" == --help ]] && return 0
+  done
+  return 1
+}
+
+has_help_match() {
+  local filter="$1"
+  HELP_MODE=long
+  HELP_FILTER="$filter"
+  HELP_PENDING_SECTION=""
+  HELP_MATCHED=0
+  render_help_catalog >/dev/null
+  (( HELP_MATCHED > 0 ))
+}
+
+print_help_filter() {
+  local filter="$1" fd="${2:-1}"
+  setup_colors "$fd"
+  HELP_MODE=long
+  HELP_FILTER="$filter"
+  HELP_PENDING_SECTION=""
+  HELP_MATCHED=0
+  render_help_catalog
+}
+
+cmd_help() {
+  local target
+  if [[ $# -gt 0 ]] && target="$(old_name_target "$1")"; then
+    [[ "$1" == scheduled-backup ]] || printf 'next-game: %s has moved. It is now: next-game %s (the old name still works for this release)\n' "$1" "$target" >&2
+    shift
+    # shellcheck disable=SC2086  # the replacement is fixed words, split on purpose
+    set -- $target "$@"
+  fi
+  if (( $# == 2 )) && [[ "$1" == backup && "$2" == now ]]; then
+    set -- backup
+  fi
+  local query="$*"
+  if ! has_help_match "$query"; then
+    printf 'next-game: unknown command: %s\n' "$query" >&2
+    printf "Run 'next-game help' for a list of commands.\n" >&2
+    exit 2
+  fi
+  print_help_filter "$query" 1
+}
+
+cmd_help_for_command() {
+  local -a words=()
+  local arg
+  for arg in "$@"; do
+    [[ "$arg" == -* ]] && continue
+    words+=("$arg")
+  done
+  if (( ${#words[@]} >= 2 )) && [[ "${words[0]}" == backup && "${words[1]}" == now ]]; then
+    words=("backup" "${words[@]:2}")
+  fi
+  local n prefix
+  for (( n = ${#words[@]}; n >= 1; n-- )); do
+    prefix="${words[*]:0:$n}"
+    if has_help_match "$prefix"; then
+      print_help_filter "$prefix" 1
+      return 0
+    fi
+  done
+  usage 2 >&2
+  exit 2
+}
+
+cmd_help_entry() {
+  if [[ "$1" == help && $# -gt 1 && "$2" != -h && "$2" != --help ]]; then
+    shift
+    cmd_help "$@"
+  else
+    usage
+  fi
 }
 
 # --- Docker -------------------------------------------------------------------
@@ -1325,6 +1507,25 @@ report_build() {
   say "The running app matches the checked-out code."
 }
 
+rebuild_frontend() {
+  export_stamp
+  local what="$NG_GIT_BRANCH at ${NG_GIT_SHA:0:7}"
+  [[ "$NG_GIT_DIRTY" == "true" ]] && what+=" with uncommitted changes"
+  say "Rebuilding $what: frontend"
+  # --no-deps prevents Compose from recreating backend, embedder, and Celery workers.
+  compose up -d --build --no-deps frontend
+  say "Ready: $APP_URL"
+}
+
+rebuild_backend() {
+  export_stamp
+  local what="$NG_GIT_BRANCH at ${NG_GIT_SHA:0:7}"
+  [[ "$NG_GIT_DIRTY" == "true" ]] && what+=" with uncommitted changes"
+  say "Rebuilding $what: ${BACKEND_SERVICES[*]}"
+  compose up -d --build "${BACKEND_SERVICES[@]}"
+  wait_backend
+}
+
 rebuild_app() {
   export_stamp
   local what="$NG_GIT_BRANCH at ${NG_GIT_SHA:0:7}"
@@ -1363,13 +1564,36 @@ cmd_down() {
 }
 
 cmd_rebuild() {
-  preflight_secrets "next-game rebuild"
-  ensure_docker
-  ensure_key
-  # New migrations run when the backend starts.
-  backup_db pre-rebuild
-  rebuild_app
-  encrypt_tokens_step
+  (( $# <= 1 )) || die "usage: next-game rebuild [frontend|backend|all]"
+  local target="${1:-all}"
+  case "$target" in
+    frontend)
+      preflight_secrets "next-game rebuild frontend"
+      ensure_docker
+      rebuild_frontend
+      ;;
+    backend)
+      preflight_secrets "next-game rebuild backend"
+      ensure_docker
+      ensure_key
+      # New migrations run when the backend starts.
+      backup_db pre-rebuild
+      rebuild_backend
+      encrypt_tokens_step
+      ;;
+    all)
+      preflight_secrets "next-game rebuild"
+      ensure_docker
+      ensure_key
+      # New migrations run when the backend starts.
+      backup_db pre-rebuild
+      rebuild_app
+      encrypt_tokens_step
+      ;;
+    *)
+      die "usage: next-game rebuild [frontend|backend|all]"
+      ;;
+  esac
 }
 
 cmd_update() {
@@ -2005,10 +2229,16 @@ main() {
     command="$1"
     shift
   fi
+  # Intercept -h/--help before the single command case so script_commands() in tests
+  # still reads the first case block in main().
+  if [[ "$command" != help && "$command" != -h && "$command" != --help ]] && args_have_help "$@"; then
+    cmd_help_for_command "$command" "$@"
+    return $?
+  fi
   case "$command" in
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
-    rebuild) cmd_rebuild ;;
+    rebuild) cmd_rebuild "$@" ;;
     update) cmd_update ;;
     restart) cmd_restart "$@" ;;
     status) cmd_status ;;
@@ -2025,7 +2255,7 @@ main() {
     key) cmd_key "$@" ;;
     encrypt-tokens) cmd_encrypt_tokens ;;
     install) cmd_install ;;
-    help|-h|--help) usage ;;
+    help|-h|--help) cmd_help_entry "$command" "$@" ;;
     *) usage 2 >&2; exit 2 ;;
   esac
 }
