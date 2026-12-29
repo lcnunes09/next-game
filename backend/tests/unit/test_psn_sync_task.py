@@ -169,7 +169,7 @@ class TestFailuresThatAreNotASignInFailure:
         assert result == {"error": code}
         db.refresh(account)
         assert account.sync_last_error == message
-        assert account.sync_last_error not in sync_messages.TOKEN_EXPIRED_MESSAGES
+        assert account.sync_outcome != "sign_in_failed"
         assert classify_error(account.sync_last_error) == SYNC_FAILED
         assert account.sync_started_at is None
 

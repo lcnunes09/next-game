@@ -144,7 +144,8 @@ def test_the_daily_syncs_are_scheduled_after_the_quiet_hours_and_apart():
 def test_a_sign_in_that_already_failed_is_not_retried_every_day(db, queued):
     from services import sync_messages
     calls, enqueue = queued
-    _account(db, make_user(db), platforms.XBOX, sync_last_error=sync_messages.XBOX_AUTH_EXPIRED)
+    _account(db, make_user(db), platforms.XBOX, sync_last_error=sync_messages.XBOX_AUTH_EXPIRED,
+             sync_outcome="sign_in_failed")
     result = scheduled_syncs.queue_daily(db, platforms.XBOX, MORNING, enqueue)
     assert calls == [] and result["skipped"] == {"sign_in_failed": 1}
 

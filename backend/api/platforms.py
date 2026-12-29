@@ -264,6 +264,7 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
             "last_sync_at": account.last_sync_at.isoformat()
             if account and account.last_sync_at
             else None,
+            "sync_outcome": account.sync_outcome if account else None,
             "needs_reconnect": bool(account and account.oauth_token is token_crypto.UNREADABLE),
             "sync_last_error": (
                 sync_messages.TOKEN_UNREADABLE
@@ -394,7 +395,7 @@ async def xbox_callback(
     )
     account.oauth_token = token
     account.oauth_expires_at = expires_at
-    account.sync_last_error = None
+    sync_state.clear_result(account)
     db.commit()
 
     logger.info("Xbox account linked for user %s (xuid %s)", user.id, profile["xuid"])
@@ -438,7 +439,7 @@ def link_playstation(
     )
     account.oauth_token = npsso
     account.oauth_expires_at = identity.get("expires_at")
-    account.sync_last_error = None
+    sync_state.clear_result(account)
     db.commit()
 
     logger.info("PlayStation account linked for user %s (%s)", user.id, identity.get("online_id"))
@@ -576,7 +577,7 @@ def link_nintendo(
         )
         account.oauth_token = identity["session_token"]
         account.oauth_expires_at = identity["expires_at"]
-        account.sync_last_error = None
+        sync_state.clear_result(account)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -635,7 +636,7 @@ def trigger_platform_sync(platform: str, user: User = Depends(current_user), db:
     # show that the press did anything. The task knows to treat this claim as
     # its own (claimed=True) instead of skipping as "already in progress".
     account.sync_started_at = now
-    account.sync_last_error = None
+    sync_state.clear_result(account)
     db.commit()
 
     try:

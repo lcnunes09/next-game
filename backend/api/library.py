@@ -574,7 +574,7 @@ async def trigger_sync(
             return {"status": "recently_synced", "steam_id": steam_id}
 
     account.sync_started_at = now
-    account.sync_last_error = None
+    sync_state.clear_result(account)
     db.commit()
 
     background_tasks.add_task(_sync_library_bg, steam_id)
@@ -694,7 +694,7 @@ async def _sync_library_bg(steam_id: str) -> None:
 
         account = sync_state.ensure_account(db, user, platforms.STEAM, steam_id)
         account.last_sync_at = datetime.now(timezone.utc)
-        account.sync_last_error = stop_message(call_stats.stopped)
+        sync_state.record_stop(account, call_stats.stopped, stop_message(call_stats.stopped))
         if call_stats.stopped is None:
             call_guard.finish_sync(get_settings().redis_url, "steam_web", ok=True)
         db.commit()
@@ -710,7 +710,7 @@ async def _sync_library_bg(steam_id: str) -> None:
         # The shared rules held Steam back (a cap, a rest or outages): say so, not "check the key".
         reason = exc.reason if isinstance(exc, call_policy.CallBlocked) else "failed"
         logger.warning("Sync stopped (%s) for %s", reason, steam_id)
-        sync_state.set_steam_error(steam_id, stop_message(reason))
+        sync_state.set_steam_error(steam_id, stop_message(reason), sync_state.outcome_for_stop(reason))
     except Exception:
         logger.exception("Sync failed for %s", steam_id)
         sync_state.set_steam_error(

@@ -963,6 +963,9 @@ class PlatformAccount(Base):
     # Set when Sync is pressed, cleared when a worker starts; see sync_state.QUEUE_GRACE.
     sync_queued_at = Column(DateTime, nullable=True)
     sync_last_error = Column(Text, nullable=True)
+    # How the last sync ended: ok, partial, throttled, paused, sign_in_failed or error
+    # (services/sync_state.OUTCOMES). Only sign_in_failed asks for a new sign-in.
+    sync_outcome = Column(String(16), nullable=True)
 
     user = relationship("User", back_populates="platform_accounts")
 

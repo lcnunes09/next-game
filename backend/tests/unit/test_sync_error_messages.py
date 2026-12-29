@@ -61,7 +61,18 @@ REAL_MESSAGES = [
 
 @pytest.mark.parametrize("message,code", REAL_MESSAGES)
 def test_classifies_the_messages_the_sync_paths_write(message, code):
-    assert classify_error(message) == code
+    outcome = sync_state.SIGN_IN_FAILED if code == "token_expired" else sync_state.ERROR
+    assert classify_error(message, outcome) == code
+
+
+@pytest.mark.parametrize("message,code", REAL_MESSAGES)
+def test_the_stored_outcome_decides_a_failed_sign_in_not_the_wording(message, code):
+    if code == "token_expired":
+        assert classify_error(message, sync_state.ERROR) == "sync_failed"
+    else:
+        assert classify_error(message, sync_state.SIGN_IN_FAILED) in {
+            "token_expired", "steam_profile_private", "steam_profile_not_found",
+        }
 
 
 def test_no_error_has_no_code():

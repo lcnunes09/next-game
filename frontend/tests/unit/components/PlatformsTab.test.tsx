@@ -29,6 +29,7 @@ function platform(overrides: Partial<PlatformAccount> = {}): PlatformAccount {
     display_name: null,
     last_sync_at: null,
     sync_last_error: null,
+    sync_outcome: null,
     available: true,
     unavailable_reason: null,
     ...overrides,
@@ -133,7 +134,7 @@ describe("PlatformsTab", () => {
       const open = vi.spyOn(window, "open").mockReturnValue(null)
       vi.mocked(api.getXboxLinkUrl).mockResolvedValue({ authorization_url: "https://login.example/authorize?x=1" })
       vi.mocked(api.getPlatforms).mockResolvedValue([
-        platform({ platform: "xbox", label: "Xbox", linked: true, sync_last_error: "The Xbox authorisation is no longer valid." }),
+        platform({ platform: "xbox", label: "Xbox", linked: true, sync_last_error: "The Xbox authorisation is no longer valid.", sync_outcome: "sign_in_failed" }),
       ])
 
       render(<PlatformsTab />)
@@ -149,7 +150,7 @@ describe("PlatformsTab", () => {
         platform: "xbox",
         label: "Xbox",
         linked: true,
-        sync_last_error: "The Xbox authorisation is no longer valid. Select Reconnect to link the account again.",
+        sync_last_error: "The Xbox authorisation is no longer valid. Select Reconnect to link the account again.", sync_outcome: "sign_in_failed",
       })
 
       it("offers a Reconnect button next to Sync and Unlink", async () => {
@@ -174,12 +175,15 @@ describe("PlatformsTab", () => {
         expect(api.unlinkPlatform).not.toHaveBeenCalled()
       })
 
-      it("offers Reconnect after any failed sync, like PlayStation and Switch do", async () => {
-        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: "Xbox sync failed: timeout" }])
+      it("does not offer Reconnect after a sync that failed for another reason", async () => {
+        vi.mocked(api.getPlatforms).mockResolvedValue([
+          { ...expired, sync_last_error: "Xbox sync failed: timeout", sync_outcome: "error" },
+        ])
 
         render(<PlatformsTab />)
 
-        expect(await screen.findByRole("button", { name: "Reconnect Xbox" })).toBeInTheDocument()
+        await screen.findByRole("button", { name: /^unlink/i })
+        expect(screen.queryByRole("button", { name: "Reconnect Xbox" })).not.toBeInTheDocument()
       })
 
       it("does not offer Reconnect when Xbox is not linked", async () => {
@@ -192,7 +196,7 @@ describe("PlatformsTab", () => {
       })
 
       it("does not offer Reconnect while the link works", async () => {
-        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: null }])
+        vi.mocked(api.getPlatforms).mockResolvedValue([{ ...expired, sync_last_error: null, sync_outcome: "ok" }])
 
         render(<PlatformsTab />)
 
@@ -234,7 +238,7 @@ describe("PlatformsTab", () => {
           label: "Xbox",
           linked: true,
           display_name: "Gamer",
-          sync_last_error: "The Xbox authorisation is no longer valid.",
+          sync_last_error: "The Xbox authorisation is no longer valid.", sync_outcome: "sign_in_failed",
           available: false,
           unavailable_reason: "not_configured",
           unavailable_detail: "XBOX_CLIENT_ID still holds an unresolved 1Password reference.",
@@ -271,7 +275,7 @@ describe("PlatformsTab", () => {
       vi.mocked(api.getPlatforms).mockResolvedValue([
         platform({
           platform: "playstation", label: "PlayStation", linked: true,
-          sync_last_error: "Your PlayStation code has stopped working — most likely it's simply expired.",
+          sync_last_error: "Your PlayStation code has stopped working — most likely it's simply expired.", sync_outcome: "sign_in_failed",
         }),
       ])
 
@@ -297,7 +301,7 @@ describe("PlatformsTab", () => {
     it("submitting the reconnect form calls the same link endpoint", async () => {
       const user = userEvent.setup()
       vi.mocked(api.getPlatforms).mockResolvedValue([
-        platform({ platform: "playstation", label: "PlayStation", linked: true, sync_last_error: "stopped working" }),
+        platform({ platform: "playstation", label: "PlayStation", linked: true, sync_last_error: "stopped working", sync_outcome: "sign_in_failed" }),
       ])
       vi.mocked(api.linkPlaystation).mockResolvedValue({ status: "linked", display_name: "Sonctka-US" })
 
@@ -483,7 +487,7 @@ describe("PlatformsTab", () => {
       vi.mocked(api.getPlatforms).mockResolvedValue([
         platform({
           platform: "switch", label: "Nintendo Switch", linked: true,
-          sync_last_error: "This Nintendo Switch link has stopped working — link it again from Settings.",
+          sync_last_error: "This Nintendo Switch link has stopped working — link it again from Settings.", sync_outcome: "sign_in_failed",
         }),
       ])
 
@@ -560,7 +564,7 @@ describe("PlatformsTab", () => {
 
     it("surfaces a sync error message when present", async () => {
       vi.mocked(api.getPlatforms).mockResolvedValue([
-        platform({ platform: "playstation", label: "PlayStation", linked: true, sync_last_error: "The stored PlayStation authorisation no longer works." }),
+        platform({ platform: "playstation", label: "PlayStation", linked: true, sync_last_error: "The stored PlayStation authorisation no longer works.", sync_outcome: "sign_in_failed" }),
       ])
 
       render(<PlatformsTab />)
@@ -659,12 +663,27 @@ describe("PlatformsTab", () => {
     })
   })
 
-  it("states that syncing is manual only, for both platforms", async () => {
+  it("says which platforms sync by themselves and which only when Sync is pressed", async () => {
     vi.mocked(api.getPlatforms).mockResolvedValue([platform({ platform: "xbox", label: "Xbox" })])
 
     render(<PlatformsTab />)
 
-    await waitFor(() => expect(screen.getByText(/nothing runs on a schedule/i)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/also sync once a day by themselves/i)).toBeInTheDocument())
+    expect(screen.getByText(/Nintendo Switch syncs only when you press Sync/i)).toBeInTheDocument()
+  })
+
+  it("does not offer Reconnect for a sync that only stopped early", async () => {
+    vi.mocked(api.getPlatforms).mockResolvedValue([
+      platform({
+        platform: "playstation", label: "PlayStation", linked: true,
+        sync_last_error: "PlayStation asked the app to slow down. Your sign-in is fine.", sync_outcome: "throttled",
+      }),
+    ])
+
+    render(<PlatformsTab />)
+
+    await waitFor(() => expect(screen.getByText(/your sign-in is fine/i)).toBeInTheDocument())
+    expect(screen.queryByPlaceholderText(/paste your playstation code/i)).not.toBeInTheDocument()
   })
 
   describe("coming back from Microsoft", () => {

@@ -74,7 +74,7 @@ def test_a_capped_run_keeps_its_titles_and_logs_only_what_it_read(db, monkeypatc
     assert result["partial"] == cp.SYNC_CAP
     assert {r.item_key for r in db.query(PlatformFetchLog).all()} == {"1"}
     assert account.sync_last_error == sync_messages.XBOX_LIMIT_REACHED
-    assert account.sync_last_error not in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert account.sync_outcome != "sign_in_failed"
     assert _quiet == []  # an unfinished run does not end the rest steps
 
 
@@ -107,7 +107,7 @@ def test_a_stop_before_any_data_is_a_stop_not_a_sign_in_failure(db, monkeypatch,
 
     assert run_xbox_sync(db, account) == {"error": code}
     assert account.sync_last_error == message
-    assert message not in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert message not in sync_messages.LEGACY_SIGN_IN_MESSAGES
 
 
 def test_server_errors_are_not_a_sign_in_failure(db, monkeypatch):
@@ -116,7 +116,7 @@ def test_server_errors_are_not_a_sign_in_failure(db, monkeypatch):
     monkeypatch.setattr(xbox, "fetch_library", _fetch(raises=CallFailed("xbox", "server_error", 503))[0])
 
     assert run_xbox_sync(db, account) == {"error": "unavailable"}
-    assert account.sync_last_error not in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert account.sync_outcome != "sign_in_failed"
 
 
 def test_a_rejected_sign_in_is_the_only_thing_that_reads_as_expired(db, monkeypatch):
@@ -125,7 +125,7 @@ def test_a_rejected_sign_in_is_the_only_thing_that_reads_as_expired(db, monkeypa
     monkeypatch.setattr(xbox, "fetch_library", _fetch(raises=xbox.XboxAuthExpired(sync_messages.XBOX_AUTH_EXPIRED))[0])
 
     assert run_xbox_sync(db, account) == {"error": "auth_expired"}
-    assert account.sync_last_error in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert account.sync_outcome == "sign_in_failed"
 
 
 def test_a_failed_call_is_logged_as_failed_not_as_a_missing_redis(db, monkeypatch, caplog):

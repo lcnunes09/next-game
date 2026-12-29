@@ -7,9 +7,9 @@ import { getCallUsage, type CallUsage, type CallUsageRow } from "@/lib/api"
 export function usageState(row: CallUsageRow): string {
   if (row.state === "paused") {
     const time = row.paused_until
-      ? new Date(row.paused_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      ? new Date(row.paused_until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })
       : null
-    return time ? `resting until ${time}` : "resting"
+    return time ? `resting until ${time} UTC` : "resting"
   }
   if (row.state === "slowed") return "slowed down"
   if (row.state === "unknown") return "count unavailable"
