@@ -873,6 +873,8 @@ export interface PlatformAccount {
   display_name: string | null
   last_sync_at: string | null
   sync_last_error: string | null
+  /** How the last sync ended; only "sign_in_failed" asks for a new sign-in. */
+  sync_outcome?: "ok" | "partial" | "throttled" | "paused" | "sign_in_failed" | "error" | null
   available: boolean
   unavailable_reason: "not_implemented" | "not_configured" | null
   /** Which setting is wrong and how to fix it. Never holds a value. */

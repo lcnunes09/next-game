@@ -53,7 +53,7 @@ describe("CallUsageLine", () => {
 
     const summary = await screen.findByText(/Platform calls today:/)
     expect(summary.textContent).toContain("Xbox: slowed down")
-    expect(summary.textContent).toContain("IGDB: resting until")
+    expect(summary.textContent).toContain("IGDB: resting until 13:00 UTC")
   })
 
   it("shows a question mark, never zero, when a count cannot be read", async () => {

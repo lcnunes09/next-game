@@ -29,15 +29,16 @@ SYNC_FAILED = "sync_failed"
 NOT_SYNCED_YET = "not_synced_yet"
 
 
-def classify_error(error: Optional[str]) -> Optional[str]:
-    """The stable error code for a stored sync error message (see services.sync_messages)."""
+def classify_error(error: Optional[str], outcome: Optional[str] = None) -> Optional[str]:
+    """The stable error code for a stored sync error: a sign-in the platform rejected is told by the
+    stored outcome, never by the message text; the Steam profile cases keep their own messages."""
     if not error:
         return None
     if error == sync_messages.STEAM_PROFILE_PRIVATE:
         return STEAM_PROFILE_PRIVATE
     if error == sync_messages.STEAM_PROFILE_NOT_FOUND:
         return STEAM_PROFILE_NOT_FOUND
-    if error in sync_messages.TOKEN_EXPIRED_MESSAGES:
+    if outcome == sync_state.SIGN_IN_FAILED:
         return TOKEN_EXPIRED
     return SYNC_FAILED
 
@@ -98,7 +99,7 @@ def _source_for(platform: str, account: Optional[PlatformAccount], game_count: i
     if account.sync_started_at is not None or sync_state.is_queued(account, datetime.now(timezone.utc)):
         return SyncSourceRead(**fields, status="syncing")
     if account.sync_last_error:
-        code = classify_error(account.sync_last_error)
+        code = classify_error(account.sync_last_error, account.sync_outcome)
         return SyncSourceRead(
             **fields, status="needs_attention", error_code=code,
             error_detail=sync_state.sanitize_error(account.sync_last_error), action=_action_for(code),

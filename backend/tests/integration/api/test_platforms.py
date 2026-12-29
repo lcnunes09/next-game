@@ -36,6 +36,20 @@ class TestListPlatforms:
         assert psn["available"] is True
         assert psn["unavailable_reason"] is None
 
+    async def test_a_linked_account_reports_how_its_last_sync_ended(self, client: AsyncClient, db):
+        from services import sync_state
+
+        user = make_user(db)
+        account = sync_state.ensure_account(db, user, platforms.XBOX, "x-1")
+        sync_state.record_result(account, sync_state.THROTTLED, "Xbox asked the app to slow down.")
+        db.commit()
+
+        rows = (await client.get("/api/platforms")).json()
+
+        xbox = next(r for r in rows if r["platform"] == "xbox")
+        assert xbox["sync_outcome"] == "throttled"
+        assert next(r for r in rows if r["platform"] == "playstation")["sync_outcome"] is None
+
     async def test_an_unlinked_platform_reports_correctly(self, client: AsyncClient, db):
         make_user(db)
 

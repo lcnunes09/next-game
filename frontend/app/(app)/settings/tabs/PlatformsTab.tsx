@@ -315,13 +315,13 @@ export function PlatformsTab() {
           // said "link the account again" with no way to do that short of
           // unlinking first.
           const psnNeedsReconnect =
-            platform.platform === "playstation" && platform.linked && Boolean(platform.sync_last_error)
+            platform.platform === "playstation" && platform.linked && platform.sync_outcome === "sign_in_failed"
           const nintendoNeedsReconnect =
-            platform.platform === "switch" && platform.linked && Boolean(platform.sync_last_error)
+            platform.platform === "switch" && platform.linked && platform.sync_outcome === "sign_in_failed"
           // Xbox re-links through Microsoft's redirect (no form to show), so the
           // fix is a button. It reuses the same account, so imported games stay.
           const xboxNeedsReconnect =
-            platform.platform === "xbox" && platform.available && platform.linked && Boolean(platform.sync_last_error)
+            platform.platform === "xbox" && platform.available && platform.linked && platform.sync_outcome === "sign_in_failed"
 
           return (
             <div key={platform.platform} className="flex items-start justify-between gap-4 px-5 py-4">
@@ -540,8 +540,8 @@ export function PlatformsTab() {
 
       <p className="text-xs text-text-muted">
         Unlinking keeps the games already imported — only the connection and its
-        authorisation are removed. Syncing only ever happens when you press Sync —
-        nothing runs on a schedule for Xbox, PlayStation, or Nintendo Switch.
+        authorisation are removed. Nintendo Switch syncs only when you press Sync;
+        Xbox and PlayStation also sync once a day by themselves while the app is running.
       </p>
 
       <CallUsageLine />

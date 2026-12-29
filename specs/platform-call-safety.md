@@ -243,6 +243,17 @@ to do: replace the message-text list (`TOKEN_EXPIRED_MESSAGES`) with a stored
 outcome, show the status in Settings, and add a test that an unreadable stored
 token maps to `sign_in_failed`.
 
+Built (2b): `platform_accounts.sync_outcome` (migration 0082) stores how the
+last sync ended: `ok`, `partial`, `throttled`, `paused`, `sign_in_failed` or
+`error`, beside the message. Every sync path records it through
+`sync_state.record_result`; a call-policy stop maps through
+`sync_state.outcome_for_stop` and is never `sign_in_failed`. The daily sync, the
+Library sources card and the Settings Reconnect buttons read the outcome, not the
+message text. An unreadable stored token records `sign_in_failed`. Existing rows
+are filled once from their message by the migration (the old list survives only
+as `LEGACY_SIGN_IN_MESSAGES` for that). The platform list API returns
+`sync_outcome`.
+
 ### Phase 3 — Xbox
 **Goal**: Xbox calls are paced, capped, counted and handle 429.
 **First**: a short spike on how `xbox-webapi` reports a 429, its headers, and
@@ -389,7 +400,7 @@ line per service with today's calls, its daily cap and `ok`, `slowed` or
 "not available right now" instead of failing, and does not start the app.
 `docs/platforms.md` has a section on unofficial routes and the limits, the
 README links to it, and `docs/commands.md`, `.env.example` and the User-Agent
-notes are brought up to date. 
+notes are brought up to date.
 Built (7b): `GET /api/platforms/call-usage` returns the same rows (label,
 calls today or null, daily cap, state, when a rest ends) and Settings →
 Platforms shows them in one expandable line under the platform list
@@ -433,5 +444,6 @@ Each has a recommendation in plain words.
 | 2026-12-27 | Phase 5c: Steam storefront, SteamSpy and review calls on the shared rules; an outage is no longer stored as "no tags" | Claude |
 | 2026-12-27 | Phase 6: descriptive User-Agent for every client that can choose one; Nintendo and PlayStation documented as exceptions | Claude |
 | 2026-12-28 | Phase 7a: platform call usage in `next-game status`; docs and README note on unofficial routes and limits | Claude |
+| 2026-12-29 | Phase 2b: stored sync outcome replaces the message-text list; Reconnect only after a failed sign-in | Claude |
 | 2026-12-29 | Phase 7b: platform call usage line in Settings → Platforms | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |

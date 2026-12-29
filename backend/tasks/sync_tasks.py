@@ -324,7 +324,7 @@ def sync_library_task(self, steam_id: str = None):
             run_async(steam_client.aclose())
 
         account.last_sync_at = datetime.now(timezone.utc)
-        account.sync_last_error = stop_message(call_stats.stopped)
+        sync_state.record_stop(account, call_stats.stopped, stop_message(call_stats.stopped))
         if call_stats.stopped is None:
             call_guard.finish_sync(get_settings().redis_url, "steam_web", ok=True)
         db.commit()
@@ -341,7 +341,7 @@ def sync_library_task(self, steam_id: str = None):
         return result
     except call_policy.CallBlocked as exc:
         # A cap or a rest, not a failure: retrying every minute would only be held back again.
-        sync_state.set_steam_error(target_steam_id, stop_message(exc.reason))
+        sync_state.set_steam_error(target_steam_id, stop_message(exc.reason), sync_state.outcome_for_stop(exc.reason))
         logger.warning("Steam sync held back (%s) for %s", exc.reason, target_steam_id)
         return {"error": "held_back", "reason": exc.reason}
     except Exception as exc:
@@ -409,7 +409,7 @@ def sync_xbox_library_task(self, user_id: int = None):
         if account is not None:
             try:
                 account.sync_started_at = None
-                account.sync_last_error = sync_state.sanitize_error(f"Xbox sync failed unexpectedly: {exc}")
+                sync_state.record_result(account, sync_state.ERROR, f"Xbox sync failed unexpectedly: {exc}")
                 db.commit()
             except Exception:
                 db.rollback()
@@ -426,7 +426,7 @@ def run_xbox_sync(db, account) -> dict:
     The Xbox sync logic, separate from the Celery wrapper so tests can call it.
 
     A stop from the shared call rules (a cap, a rest, a slow-down) is not a
-    rejected sign-in: its message is outside sync_messages.TOKEN_EXPIRED_MESSAGES,
+    rejected sign-in: its stored outcome is never sign_in_failed,
     so the daily sync keeps running. A run that stops part-way still imports
     every title it listed, and records only the titles it read in full so the
     next run carries on with the rest (specs/platform-call-safety.md).
@@ -472,26 +472,26 @@ def run_xbox_sync(db, account) -> dict:
         stopped = snapshot.get("stopped")
         if stopped:
             result["partial"] = stopped
-            account.sync_last_error = xbox.stop_outcome(stopped)[1]
+            sync_state.record_result(account, sync_state.outcome_for_stop(stopped), xbox.stop_outcome(stopped)[1])
         else:
-            account.sync_last_error = None
+            sync_state.record_result(account, sync_state.OK)
             call_guard.finish_sync(redis_url, "xbox", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.XBOX)
         apply_auto_pause_after_sync(db, account_user_id)
         kick_details_enrichment()
         return result
     except xbox.XboxAuthExpired as exc:
-        account.sync_last_error = sync_state.sanitize_error(str(exc))
+        sync_state.record_result(account, sync_state.SIGN_IN_FAILED, str(exc))
         logger.warning("Xbox sync: authorisation expired for user %s", account_user_id)
         return {"error": "auth_expired"}
     except (call_policy.CallBlocked, call_guard.CallFailed) as exc:
         reason = exc.reason if isinstance(exc, call_policy.CallBlocked) else xbox.STOPPED_FAILED
         code, message = xbox.stop_outcome(reason)
-        account.sync_last_error = message
+        sync_state.record_result(account, sync_state.outcome_for_stop(reason), message)
         logger.warning("Xbox sync stopped (%s) for user %s", reason, account_user_id)
         return {"error": code}
     except Exception as exc:  # noqa: BLE001
-        account.sync_last_error = sync_state.sanitize_error(f"Xbox sync failed: {exc}")
+        sync_state.record_result(account, sync_state.ERROR, f"Xbox sync failed: {exc}")
         logger.exception("Xbox sync failed for user %s", account_user_id)
         return {"error": "sync_failed"}
     finally:
@@ -537,26 +537,28 @@ def run_psn_sync(db, account) -> dict:
         snapshot = psn.fetch_library(account.oauth_token)
         result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
-        account.sync_last_error = None
+        sync_state.record_result(account, sync_state.OK)
         call_guard.finish_sync(get_settings().redis_url, "psn", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.PLAYSTATION)
         apply_auto_pause_after_sync(db, account_user_id)
         kick_details_enrichment()
         return result
     except psn.PSNAuthenticationError as exc:
-        account.sync_last_error = sync_state.sanitize_error(str(exc))
+        sync_state.record_result(account, sync_state.SIGN_IN_FAILED, str(exc))
         logger.warning("PSN sync: authorisation expired for user %s", account.user_id)
         return {"error": "auth_expired"}
     except (psn.PSNThrottled, psn.PSNBudgetStopped, psn.PSNUnavailable) as exc:
-        # Not a rejected sign-in: the stored message is deliberately outside
-        # sync_messages.TOKEN_EXPIRED_MESSAGES, so the daily sync keeps running.
-        account.sync_last_error = sync_state.sanitize_error(str(exc))
+        # Not a rejected sign-in: the stored outcome is never sign_in_failed,
+        # so the daily sync keeps running.
+        stop_outcomes = {psn.PSNThrottled: sync_state.THROTTLED, psn.PSNBudgetStopped: sync_state.PAUSED,
+                         psn.PSNUnavailable: sync_state.ERROR}
+        sync_state.record_result(account, stop_outcomes[type(exc)], str(exc))
         logger.warning("PSN sync stopped (%s) for user %s", type(exc).__name__, account_user_id)
         stop_codes = {psn.PSNThrottled: "throttled", psn.PSNBudgetStopped: "budget_stopped",
                       psn.PSNUnavailable: "unavailable"}
         return {"error": stop_codes[type(exc)]}
     except Exception as exc:  # noqa: BLE001
-        account.sync_last_error = sync_state.sanitize_error(f"PSN sync failed: {exc}")
+        sync_state.record_result(account, sync_state.ERROR, f"PSN sync failed: {exc}")
         logger.exception("PSN sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
@@ -621,7 +623,7 @@ def sync_psn_library_task(self, user_id: int = None):
         if account is not None:
             try:
                 account.sync_started_at = None
-                account.sync_last_error = sync_state.sanitize_error(f"PSN sync failed unexpectedly: {exc}")
+                sync_state.record_result(account, sync_state.ERROR, f"PSN sync failed unexpectedly: {exc}")
                 db.commit()
             except Exception:
                 db.rollback()
@@ -671,30 +673,31 @@ def run_switch_sync(db, account) -> dict:
         snapshot = nintendo.fetch_library(account.oauth_token, account.platform_user_id)
         if snapshot["device_count"] == 0:
             call_guard.finish_sync(get_settings().redis_url, "nintendo", ok=True)  # Nintendo answered fine
-            account.sync_last_error = (
+            sync_state.record_result(
+                account, sync_state.ERROR,
                 "No paired Nintendo Switch console found. Pair your console to "
                 "this Nintendo Account first, using the official Nintendo "
-                "Switch Parental Controls app, then sync again."
+                "Switch Parental Controls app, then sync again.",
             )
             return {"error": "no_paired_device"}
         result = nintendo_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
-        account.sync_last_error = None
+        sync_state.record_result(account, sync_state.OK)
         call_guard.finish_sync(get_settings().redis_url, "nintendo", ok=True)
         record_playtime_snapshot(db, account_user_id, platforms.SWITCH)
         apply_auto_pause_after_sync(db, account_user_id)
         kick_details_enrichment()
         return result
     except nintendo.NintendoAuthenticationError as exc:
-        account.sync_last_error = sync_state.sanitize_error(str(exc))
+        sync_state.record_result(account, sync_state.SIGN_IN_FAILED, str(exc))
         logger.warning("Switch sync: authorisation expired for user %s", account.user_id)
         return {"error": "auth_expired"}
     except nintendo.NintendoRequestRejectedError as exc:
-        account.sync_last_error = str(exc)
+        sync_state.record_result(account, sync_state.ERROR, str(exc))
         logger.warning("Switch sync: Nintendo refused the request for user %s", account.user_id)
         return {"error": "request_rejected"}
     except Exception as exc:  # noqa: BLE001
-        account.sync_last_error = sync_state.sanitize_error(f"Switch sync failed: {exc}")
+        sync_state.record_result(account, sync_state.ERROR, f"Switch sync failed: {exc}")
         logger.exception("Switch sync failed for user %s", account.user_id)
         return {"error": "sync_failed"}
     finally:
@@ -736,7 +739,7 @@ def sync_switch_library_task(self, user_id: int = None):
         if account is not None:
             try:
                 account.sync_started_at = None
-                account.sync_last_error = sync_state.sanitize_error(f"Switch sync failed unexpectedly: {exc}")
+                sync_state.record_result(account, sync_state.ERROR, f"Switch sync failed unexpectedly: {exc}")
                 db.commit()
             except Exception:
                 db.rollback()

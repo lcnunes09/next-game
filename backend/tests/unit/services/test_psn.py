@@ -810,4 +810,4 @@ class TestFetchFailureReasons:
 
     def test_none_of_the_new_messages_count_as_a_failed_sign_in(self):
         for name in ("PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_UNAVAILABLE"):
-            assert getattr(sync_messages, name) not in sync_messages.TOKEN_EXPIRED_MESSAGES, name
+            assert getattr(sync_messages, name) not in sync_messages.LEGACY_SIGN_IN_MESSAGES, name

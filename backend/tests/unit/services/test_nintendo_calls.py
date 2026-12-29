@@ -68,7 +68,7 @@ def test_a_429_is_a_slow_down_not_a_sign_in_failure():
     with pytest.raises(nintendo.NintendoRequestRejectedError) as stop:
         nintendo.fetch_library("session", "na")
     assert str(stop.value) == sync_messages.SWITCH_THROTTLED
-    assert str(stop.value) not in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert str(stop.value) not in sync_messages.LEGACY_SIGN_IN_MESSAGES
 
 
 @respx.mock
@@ -143,7 +143,7 @@ def test_a_stopped_sync_is_recorded_as_a_stop_by_the_task(db):
 
     assert run_switch_sync(db, account) == {"error": "request_rejected"}
     assert account.sync_last_error == sync_messages.SWITCH_THROTTLED
-    assert account.sync_last_error not in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert account.sync_outcome != "sign_in_failed"
 
 
 @respx.mock

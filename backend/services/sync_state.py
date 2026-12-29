@@ -108,7 +108,7 @@ def skip_if_token_unreadable(db: Session, account: PlatformAccount) -> Optional[
 
     if account.oauth_token is not token_crypto.UNREADABLE:
         return None
-    account.sync_last_error = sync_messages.TOKEN_UNREADABLE
+    record_result(account, SIGN_IN_FAILED, sync_messages.TOKEN_UNREADABLE)
     # A press of Sync may have queued this run; it will not start now.
     account.sync_queued_at = None
     db.commit()
@@ -208,8 +208,56 @@ def sanitize_error(detail: Optional[str]) -> str:
     return text[:500]
 
 
-def set_error(platform: str, platform_user_id: str, detail: str) -> None:
-    """Persist a user-visible failure message, on its own session."""
+#: How a sync can end. Only SIGN_IN_FAILED asks for a new sign-in and switches the daily sync off for
+#: the account; a stop for a cap, a slow-down or a pause never does.
+OK = "ok"
+PARTIAL = "partial"
+THROTTLED = "throttled"
+PAUSED = "paused"
+SIGN_IN_FAILED = "sign_in_failed"
+ERROR = "error"
+OUTCOMES = (OK, PARTIAL, THROTTLED, PAUSED, SIGN_IN_FAILED, ERROR)
+
+
+def record_result(account: PlatformAccount, outcome: str, message: Optional[str] = None) -> None:
+    """Store how the last sync ended, with the message shown for it (sanitised; none for ok)."""
+    if outcome not in OUTCOMES:
+        raise ValueError(f"unknown sync outcome: {outcome}")
+    account.sync_outcome = outcome
+    account.sync_last_error = sanitize_error(message) if message else None
+
+
+def outcome_for_stop(reason: Optional[str]) -> str:
+    """The outcome of a sync that a call-policy stop ended: a reached cap is partial, a rest or an open
+    breaker is paused, a slow-down is throttled, and a call that kept failing is an error. None of
+    these is a rejected sign-in."""
+    from services import call_policy
+
+    if reason in (call_policy.SYNC_CAP, call_policy.DAILY_CAP):
+        return PARTIAL
+    if reason in (call_policy.PAUSED, call_policy.BREAKER_OPEN):
+        return PAUSED
+    if reason == call_policy.THROTTLED:
+        return THROTTLED
+    return ERROR
+
+
+def record_stop(account: PlatformAccount, reason: Optional[str], message: Optional[str]) -> None:
+    """Record a sync that ran to its end (no reason: ok) or that a call-policy stop cut short."""
+    if reason is None:
+        record_result(account, OK)
+    else:
+        record_result(account, outcome_for_stop(reason), message)
+
+
+def clear_result(account: PlatformAccount) -> None:
+    """Forget the last result, for a new link or a sync that is starting."""
+    account.sync_outcome = None
+    account.sync_last_error = None
+
+
+def set_error(platform: str, platform_user_id: str, detail: str, outcome: str = ERROR) -> None:
+    """Persist a user-visible failure message and its outcome, on its own session."""
     from database import SessionLocal
 
     safe = sanitize_error(detail)
@@ -217,7 +265,7 @@ def set_error(platform: str, platform_user_id: str, detail: str) -> None:
     try:
         account = get_by_identity(db, platform, platform_user_id)
         if account:
-            account.sync_last_error = safe
+            record_result(account, outcome, safe)
             db.commit()
     except Exception:
         logger.exception("Failed to persist sync_last_error for %s:%s", platform, platform_user_id)
@@ -278,5 +326,5 @@ def clear_steam_started(steam_id: str) -> None:
     clear_started(platforms.STEAM, steam_id)
 
 
-def set_steam_error(steam_id: str, detail: str) -> None:
-    set_error(platforms.STEAM, steam_id, detail)
+def set_steam_error(steam_id: str, detail: str, outcome: str = ERROR) -> None:
+    set_error(platforms.STEAM, steam_id, detail, outcome)

@@ -159,7 +159,7 @@ def test_a_stop_from_the_shared_rules_is_never_a_sign_in_failure(reason, kind, m
     error = psn._classify_fetch_error(cp.CallBlocked("psn", reason))
     assert type(error) is kind
     assert str(error) == message
-    assert message not in sync_messages.TOKEN_EXPIRED_MESSAGES
+    assert message not in sync_messages.LEGACY_SIGN_IN_MESSAGES
 
 
 # ── The catalogue page request shares the same count ──────────────────────────

@@ -44,7 +44,7 @@ def _skip_reason(account: PlatformAccount, now: datetime) -> str | None:
         return "token_unreadable"
     if not account.oauth_token:
         return "no_token"
-    if account.sync_last_error in sync_messages.TOKEN_EXPIRED_MESSAGES:
+    if account.sync_outcome == sync_state.SIGN_IN_FAILED:
         return "sign_in_failed"
     if account.sync_started_at is not None and not sync_state.is_stale(account, now):
         return "already_syncing"

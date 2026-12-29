@@ -891,7 +891,7 @@ class TestSteamCaps:
         assert stop_message("daily_cap") == sync_messages.STEAM_LIMIT_REACHED
         assert stop_message("sync_cap") == sync_messages.STEAM_LIMIT_REACHED
         assert stop_message("paused") == sync_messages.STEAM_THROTTLED
-        assert sync_messages.STEAM_THROTTLED not in sync_messages.TOKEN_EXPIRED_MESSAGES
+        assert sync_messages.STEAM_THROTTLED not in sync_messages.LEGACY_SIGN_IN_MESSAGES
 
     @respx.mock
     async def test_a_403_is_an_answer_not_a_sign_in_failure(self):

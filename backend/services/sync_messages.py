@@ -37,9 +37,9 @@ PSN_CODE_STOPPED = (
 )
 PSN_AUTH_MISSING = "The PlayStation authorisation is missing. Link the account again."
 
-# Reasons a PlayStation sync stopped that are NOT a rejected sign-in. They must stay out
-# of TOKEN_EXPIRED_MESSAGES: that list switches the daily sync off until the user links
-# again (specs/platform-call-safety.md).
+# Reasons a PlayStation sync stopped that are NOT a rejected sign-in. Their stored outcome is never
+# sign_in_failed, which is what switches the daily sync off until the user links again
+# (specs/platform-call-safety.md).
 PSN_THROTTLED = (
     "PlayStation asked the app to slow down, so this sync stopped early. Your sign-in is fine. "
     "The next sync will try again later."
@@ -65,7 +65,7 @@ TOKEN_UNREADABLE = (
     "key changed. Link the account again."
 )
 
-# Xbox stops that are not a rejected sign-in. Kept out of TOKEN_EXPIRED_MESSAGES so
+# Xbox stops that are not a rejected sign-in: their stored outcome is never sign_in_failed, so
 # the daily sync keeps running (specs/platform-call-safety.md).
 XBOX_THROTTLED = (
     "Xbox asked the app to slow down, so this sync stopped early and some games may not be updated yet. "
@@ -110,8 +110,10 @@ SWITCH_LINK_STOPPED = (
 )
 SWITCH_LINK_EXPIRED = "This Nintendo link has expired or was already used. Start the link again."
 
-#: Messages that mean "the stored authorisation no longer works".
-TOKEN_EXPIRED_MESSAGES = frozenset({
+#: The messages that used to decide, by their text, that a sign-in had failed. Only the one-time
+#: migration that gave existing rows a stored outcome (0082) reads this; everything else uses the
+#: stored outcome (services/sync_state.py).
+LEGACY_SIGN_IN_MESSAGES = frozenset({
     XBOX_AUTH_EXPIRED, XBOX_AUTH_EXPIRED_LEGACY, PSN_SESSION_EXPIRED, PSN_CODE_REJECTED, PSN_CODE_STOPPED,
     PSN_AUTH_MISSING, TOKEN_UNREADABLE, SWITCH_LINK_STOPPED, SWITCH_LINK_EXPIRED,
 })
