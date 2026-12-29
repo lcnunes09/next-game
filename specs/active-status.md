@@ -1,6 +1,6 @@
 # Spec: Actively Playing & Auto-Pause
 
-> **Status**: `in-progress`
+> **Status**: `done`
 > **Area**: `full-stack`
 > **Last updated**: 2026-12-29
 
@@ -20,26 +20,26 @@ This spec turns that single bloated list into a clean three-tier lifecycle:
 ## 2. Requirements
 
 ### Must-have
-- [ ] **Actively Playing (derived, never stored):**
+- [x] **Actively Playing (derived, never stored):**
   - A non-hidden game is `active` when its `last_played` is within the last `active_window_days` days (rolling, UTC; default `7`, range `1–90`).
   - Computed at read time so it never goes stale, needs no expiry job, and works across any status (a replayed `played` game can still be Active).
   - Returned as `active: bool` on `UserGameRead` and counted as `active_count` (+ `active_window_days`) on `LibraryStats`.
-- [ ] **Opt-in Auto-Pause settings on `user_profile`:**
+- [x] **Opt-in Auto-Pause settings on `user_profile`:**
   - `auto_pause_enabled: bool` — default `false` (off for new users/forks; owner enables locally in Settings).
   - `auto_pause_months: int` — default `2`, range `1–24` (approximated as `months * 30` days).
   - `auto_pause_require_other_game: bool` — default `true` ("only pause if another non-hidden game was played within the last `auto_pause_months` months", preventing a gaming hiatus from pausing everything).
   - `active_window_days: int` — default `7`, range `1–90`.
-- [ ] **Safe auto-pause semantics:**
+- [x] **Safe auto-pause semantics:**
   - Never touches hidden games or manually locked games (`status_locked = true`).
   - Auto-paused games keep `status_locked = false`, so picking a game back up automatically resumes `playing` on the next sync, and turning auto-pause off restores unlocked auto-paused games without touching manually paused ones.
   - Unlocked `playing` games with `last_played IS NULL` are **never** auto-paused; instead they expose `auto_pause_skipped_no_date: bool = true` while `auto_pause_enabled` is on so the UI can highlight them for manual review.
   - Runs immediately on Settings save (`PATCH /api/profile`) and `POST /api/library/recalculate-statuses`, at the end of every platform sync (Steam, Xbox, PSN, Switch), and once daily via Celery Beat.
-- [ ] **Neutral `paused` score in the recommender:**
+- [x] **Neutral `paused` score in the recommender:**
   - `status == "paused"` contributes `0.0` (neutral) instead of `-1.0` in `recommender/features.py:calculate_implicit_score`.
   - `'paused'` is removed from negative training labels (`label = 0`) in `recommender/hybrid.py` so pausing a game never teaches the ranker that the user disliked it.
-- [ ] **Preview endpoint:**
+- [x] **Preview endpoint:**
   - `GET /api/profile/auto-pause-preview` (with optional query-param overrides) reports `would_pause`, `would_resume`, `skipped_no_date`, `active_count`, and `has_recent_other_game` without mutating any rows.
-- [ ] **Settings UI (Phase 2) & Library / Stats UI (Phase 3):**
+- [x] **Settings UI (Phase 2) & Library / Stats UI (Phase 3):**
   - **Activity & Auto-Pause** card under Settings → Profile with live preview counts before saving.
   - **Actively Playing** filter tab with count, top shelf on `/library` (hidden at zero), card glow moved from `playing` to `active`, and Stats "Recently Active" aligned to `active_window_days`.
   - Undated `Playing` warning banner with "Show only these" toggle, subtle "No play date" card badge, and one-line note in `GameDetailModal`.
@@ -123,3 +123,4 @@ This spec turns that single bloated list into a clean three-tier lifecycle:
 |---|---|
 | 2026-12-17 | Spec drafted from a request for an Active state (games opened or played in the last 7 days) and a dedicated section for it. Status `review`; no code written. |
 | 2026-12-29 | Revised with opt-in Auto-Pause settings (off by default; configurable months + require-other-game guard), configurable `active_window_days`, unlocked auto-pause semantics, undated-game highlight flag, neutral `paused` recommender scoring, preview endpoint, and 3-phase rollout. Status set to `in-progress` for Phase 1. |
+| 2026-12-29 | Completed Phase 1 (PR #464), Phase 2 (PR #466), and Phase 3 (Library Actively Playing tab/shelf/glow, undated Playing banner/filter/badge/modal note, Stats alignment, and cross-platform Game Statuses copy). Status set to `done`. |

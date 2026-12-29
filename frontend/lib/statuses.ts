@@ -68,19 +68,37 @@ export function getStatusConfig(status: GameStatus): StatusConfig {
   return STATUS_MAP[status] ?? STATUS_MAP.backlog
 }
 
-const STORAGE_KEY = "ng_visible_statuses"
-const DEFAULT_VISIBLE: GameStatus[] = ["backlog", "playing", "played", "paused", "abandoned"]
+export type VisibleCategoryKey = GameStatus | "active"
 
-export function loadVisibleStatuses(): GameStatus[] {
+export const ACTIVE_FILTER_CONFIG = {
+  value: "active" as const,
+  label: "Actively Playing",
+  activeClass: `border ${ACCENT_ACTIVE}`,
+}
+
+const STORAGE_KEY = "ng_visible_statuses"
+const ACTIVE_MIGRATED_KEY = "ng_visible_statuses_active_v1"
+const DEFAULT_VISIBLE: VisibleCategoryKey[] = ["active", "backlog", "playing", "played", "paused", "abandoned"]
+
+export function loadVisibleStatuses(): VisibleCategoryKey[] {
   if (typeof window === "undefined") return DEFAULT_VISIBLE
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? JSON.parse(raw) : DEFAULT_VISIBLE
+    if (!raw) return DEFAULT_VISIBLE
+    const parsed = JSON.parse(raw) as VisibleCategoryKey[]
+    if (!Array.isArray(parsed)) return DEFAULT_VISIBLE
+    // One-time migration: surface Actively Playing for existing saved lists
+    // without losing preferences once the user explicitly toggles it off.
+    if (!localStorage.getItem(ACTIVE_MIGRATED_KEY) && !parsed.includes("active")) {
+      return ["active", ...parsed]
+    }
+    return parsed
   } catch {
     return DEFAULT_VISIBLE
   }
 }
 
-export function saveVisibleStatuses(statuses: GameStatus[]): void {
+export function saveVisibleStatuses(statuses: VisibleCategoryKey[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(statuses))
+  localStorage.setItem(ACTIVE_MIGRATED_KEY, "1")
 }

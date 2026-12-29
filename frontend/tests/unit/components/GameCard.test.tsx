@@ -816,3 +816,28 @@ describe("GameCard details placeholder", () => {
   })
 })
 
+describe("GameCard — active glow and undated Playing highlight", () => {
+  it("applies the purple glow only when active is true, not merely playing", () => {
+    const stalePlaying = render(<GameCard userGame={makeUserGame({ status: "playing", active: false })} />)
+    expect(stalePlaying.container.firstElementChild).not.toHaveClass("shadow-purple-glow")
+    stalePlaying.unmount()
+
+    const activePlayed = render(<GameCard userGame={makeUserGame({ status: "played", active: true })} />)
+    expect(activePlayed.container.firstElementChild).toHaveClass("shadow-purple-glow")
+  })
+
+  it("shows the No play date badge in the card body when auto_pause_skipped_no_date is true", () => {
+    const { container, rerender } = render(
+      <GameCard userGame={makeUserGame({ status: "playing", auto_pause_skipped_no_date: true })} />
+    )
+    const badge = screen.getByText("No play date")
+    expect(badge).toBeInTheDocument()
+    // Must stay outside the cover container (WCAG 1.4.11).
+    const cover = container.querySelector(".aspect-460\\/215")
+    expect(cover?.contains(badge)).toBe(false)
+
+    rerender(<GameCard userGame={makeUserGame({ status: "playing", auto_pause_skipped_no_date: false })} />)
+    expect(screen.queryByText("No play date")).not.toBeInTheDocument()
+  })
+})
+

@@ -147,9 +147,13 @@ function StatsContent({ stats }: { stats: LibraryStats }) {
           />
           <StatCard
             icon={Zap}
-            label="Recently Active"
-            value={stats.recently_active_count}
-            sub="played in last 2 weeks"
+            label="Actively Playing"
+            value={stats.active_count ?? stats.recently_active_count}
+            sub={
+              stats.active_window_days
+                ? `played in last ${stats.active_window_days} ${stats.active_window_days === 1 ? "day" : "days"}`
+                : "played in last 7 days"
+            }
             color="green"
           />
           <StatCard
