@@ -9,7 +9,7 @@ recommendations lives separately, under /api/recommendations/feedback
 import logging
 import json
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 import subscriptions
@@ -18,9 +18,12 @@ from api.deps import current_steam_id
 from api.steam import get_or_create_user_for_session
 from models import UserProfile
 from schemas import (
+    AutoPausePreviewRead,
     UserProfileRead,
     UserProfileUpdate,
 )
+from services import activity
+from services.library_cache import library_changed
 from services.questionnaire import get_questionnaire, validate_questionnaire_responses
 from recommender.hybrid import build_user_profile_dict
 
@@ -125,9 +128,33 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
     if payload.has_ps_plus is not None:
         profile.has_ps_plus = payload.has_ps_plus
 
+    auto_pause_changed = False
+    active_window_changed = False
+    if payload.auto_pause_enabled is not None and payload.auto_pause_enabled != profile.auto_pause_enabled:
+        profile.auto_pause_enabled = payload.auto_pause_enabled
+        auto_pause_changed = True
+    if payload.auto_pause_months is not None and payload.auto_pause_months != profile.auto_pause_months:
+        profile.auto_pause_months = payload.auto_pause_months
+        auto_pause_changed = True
+    if (
+        payload.auto_pause_require_other_game is not None
+        and payload.auto_pause_require_other_game != profile.auto_pause_require_other_game
+    ):
+        profile.auto_pause_require_other_game = payload.auto_pause_require_other_game
+        auto_pause_changed = True
+    if payload.active_window_days is not None and payload.active_window_days != profile.active_window_days:
+        profile.active_window_days = payload.active_window_days
+        active_window_changed = True
+
     profile.updated_at = datetime.now(timezone.utc)
+    db.flush()
+    if auto_pause_changed:
+        activity.apply_auto_pause(db, user.id, settings=activity.settings_for_profile(profile))
     db.commit()
     db.refresh(profile)
+
+    if auto_pause_changed or active_window_changed:
+        library_changed(user.id)
 
     # Questionnaire answers feed quality_prior_score's questionnaire-match
     # term; taste_description feeds the semantic-similarity taste embedding.
@@ -138,6 +165,31 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
         invalidate_discover_batches(user.id)
 
     return profile
+
+
+@router.get("/auto-pause-preview", response_model=AutoPausePreviewRead)
+def get_auto_pause_preview(
+    auto_pause_enabled: bool | None = Query(default=None),
+    auto_pause_months: int | None = Query(default=None, ge=1, le=24),
+    auto_pause_require_other_game: bool | None = Query(default=None),
+    active_window_days: int | None = Query(default=None, ge=1, le=90),
+    db: Session = Depends(get_db),
+    steam_id: str = Depends(current_steam_id),
+):
+    """Read-only preview of how candidate Activity & Auto-Pause settings affect the library."""
+    user = get_or_create_user_for_session(db, steam_id)
+    base = activity.load_settings(db, user.id)
+    candidate = activity.ActivitySettings(
+        auto_pause_enabled=base.auto_pause_enabled if auto_pause_enabled is None else auto_pause_enabled,
+        auto_pause_months=base.auto_pause_months if auto_pause_months is None else auto_pause_months,
+        auto_pause_require_other_game=(
+            base.auto_pause_require_other_game
+            if auto_pause_require_other_game is None
+            else auto_pause_require_other_game
+        ),
+        active_window_days=base.active_window_days if active_window_days is None else active_window_days,
+    )
+    return activity.preview_auto_pause(db, user.id, settings=candidate)
 
 
 @router.post("/questionnaire", response_model=UserProfileRead)

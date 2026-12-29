@@ -15,7 +15,7 @@ import platforms
 from services import sync_messages, sync_state, sync_status
 from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
 from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
-from services import library_rollup
+from services import activity, library_rollup
 from services.library_rollup import compute_auto_status
 
 router = APIRouter()
@@ -81,18 +81,21 @@ def get_library(
     query = _base_library_query(user, db, include_hidden).order_by(UserGame.id)
     games = query.offset(offset).limit(limit).all()
     _attach_subscription_sources(db, user, games)
+    activity.attach_activity_flags(db, user.id, games)
     return games
 
 
 @router.get("/hidden", response_model=list[UserGameRead])
 def get_hidden_games(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return (
+    games = (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.user_id == user.id, UserGame.hidden.is_(True))
         .order_by(UserGame.playtime_minutes.desc())
         .all()
     )
+    activity.attach_activity_flags(db, user.id, games)
+    return games
 
 
 @router.get("/game/{game_id}", response_model=UserGameRead)
@@ -106,6 +109,7 @@ def get_user_game(game_id: int, user: User = Depends(current_user), db: Session 
     )
     if not ug:
         raise HTTPException(status_code=404, detail="Game not in library")
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -174,6 +178,7 @@ def update_user_game(
 
     library_changed(user.id)
 
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -229,6 +234,7 @@ def update_source_format(
         .filter(UserGame.id == user_game_id)
         .first()
     )
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -292,6 +298,7 @@ def correct_source_platform(
         .filter(UserGame.id == user_game_id)
         .first()
     )
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -360,6 +367,7 @@ def add_source(
         .filter(UserGame.id == ug.id)
         .first()
     )
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -418,6 +426,7 @@ def remove_source(
         .filter(UserGame.id == user_game_id)
         .first()
     )
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -467,6 +476,7 @@ def set_source_current(
         .filter(UserGame.id == user_game_id)
         .first()
     )
+    activity.attach_activity_flags(db, user.id, [ug])
     return ug
 
 
@@ -483,9 +493,9 @@ def recalculate_statuses(user: User = Depends(current_user), db: Session = Depen
         .all()
     )
 
-    updated = 0
+    before = {ug.id: ug.status for ug in games}
     for ug in games:
-        new_status = compute_auto_status(
+        ug.status = compute_auto_status(
             ug.playtime_minutes or 0,
             ug.achievement_count or 0,
             ug.achievement_unlocked or 0,
@@ -493,9 +503,9 @@ def recalculate_statuses(user: User = Depends(current_user), db: Session = Depen
             has_last_played_signal=ug.last_played is not None,
         )
 
-        if ug.status != new_status:
-            ug.status = new_status
-            updated += 1
+    db.flush()
+    activity.apply_auto_pause(db, user.id)
+    updated = sum(1 for ug in games if before.get(ug.id) != ug.status)
 
     db.commit()
 
