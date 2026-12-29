@@ -9,7 +9,7 @@ this project's repository, and a fork should point it at its own.
 Some requests keep the string they need or the library's own: Nintendo's sign-in and
 parental-control calls must look like the official app (see the note beside its headers in
 services/nintendo.py); the PSNAWP library builds its own requests to PlayStation; the Xbox
-sign-in and token-refresh calls are made by xbox-webapi's own session. The PlayStation Plus
+sign-in, token-refresh and linking calls are made by xbox-webapi's own session. The PlayStation Plus
 catalogue call and every other call this app builds itself send this one. See
 specs/platform-call-safety.md.
 """

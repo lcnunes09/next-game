@@ -70,6 +70,11 @@ case "$*" in
   # The daily Xbox and PlayStation sync status lines.
   "compose exec -T backend python -m services.daily_sync_cli "*)
     echo "xbox: no scheduled run recorded yet" ;;
+  # The platform call usage lines of `next-game status`.
+  "compose exec -T backend python -m services.call_usage_cli "*)
+    [[ -f "$NG_TEST_DIR/usage-fails" ]] && exit 1
+    echo "Platform calls today (UTC day, 2026-12-27):"
+    echo "  xbox        3 / 600               ok" ;;
   # The weekly playtime history commands.
   "compose exec -T backend python -m services.playtime_history_cli "*)
     echo "playtime-history: ${*: -1}" ;;
@@ -261,6 +266,37 @@ hide_system_tools() {
   run "$SCRIPTS/next-game" status
   [ "$status" -eq 0 ]
   [[ "$output" == *"Backend: starting"* ]]
+}
+
+@test "status lists the platform calls used today while the backend runs" {
+  printf 'postgres\nbackend\n' > "$NG_TEST_DIR/running"
+  health_sequence healthy
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  grep -q "services.call_usage_cli status" "$NG_TEST_CALLS"
+  [[ "$output" == *"Platform calls today"* ]]
+  [[ "$output" == *"xbox"*"3 / 600"* ]]
+}
+
+@test "status still finishes when the platform call lines cannot be read" {
+  printf 'postgres\nbackend\n' > "$NG_TEST_DIR/running"
+  health_sequence healthy
+  touch "$NG_TEST_DIR/usage-fails"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Platform calls: not available right now"* ]]
+  [[ "$output" == *"Secrets:"* ]]
+}
+
+@test "status does not start the app just to count platform calls" {
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  ! grep -q "services.call_usage_cli" "$NG_TEST_CALLS"
+}
+
+@test "status help mentions the platform calls and has an example" {
+  [[ "$(help_entry status)" == *"platform calls"* ]]
+  [[ "$(help_entry status | grep -c 'Example: next-game status')" == 1 ]]
 }
 
 @test "logs follow the backend by default" {

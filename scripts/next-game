@@ -373,7 +373,8 @@ usage() {
     "run next-game up to apply a changed setting or secret."
   help_cmd "status" "status" \
     "Show every container, the backend's health, which commit the running" \
-    "app was built from, and whether the daily backup is on or off."
+    "app was built from, whether the daily backup is on or off, and how many" \
+    "platform calls each service has used today against its daily limit."
   help_cmd "logs [service...]" "logs backend celery" \
     "Follow the logs (default: backend). Ctrl+C stops following."
   help_cmd "llm up|down|status" "llm down" \
@@ -1408,6 +1409,19 @@ cmd_status() {
   say "AI: $(ai_state)"
   say "Daily sync: $(daily_sync_state)"
   say "Secrets: $(secrets_state)"
+  report_call_usage
+}
+
+# Only reads: it never starts the app. A failure is said in one line and does
+# not fail the status command.
+report_call_usage() {
+  backend_running || return 0
+  local lines
+  if lines="$(compose exec -T backend python -m services.call_usage_cli status 2>/dev/null)" && [[ -n "$lines" ]]; then
+    printf '%s\n' "$lines"
+  else
+    say "Platform calls: not available right now"
+  fi
 }
 
 # Letters, digits, dots and dashes only, so the address can be put into a URL

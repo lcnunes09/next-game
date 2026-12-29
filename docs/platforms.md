@@ -12,6 +12,44 @@ If a link or sync fails, see [troubleshooting.md](troubleshooting.md).
 What each platform receives from you is listed in the
 [privacy section of the README](../README.md#privacy-and-data).
 
+## Unofficial routes and call limits
+
+Steam's web API and IGDB are documented services. Most of what NextGame reads
+from Xbox, PlayStation, Nintendo and HowLongToBeat is not: those routes are
+unofficial, can change or stop working without notice, and may be restricted by
+the service at any time. Running the app against them is your responsibility,
+and so is the account you link. If you fork NextGame, the same applies to your
+fork and to whoever uses it.
+
+Because of that, the calls the app builds itself to these services (and to
+Steam and IGDB) go through one shared policy
+([specs/platform-call-safety.md](../specs/platform-call-safety.md)). A few
+requests keep the handling their libraries or routes need; they are listed
+under the User-Agent point below.
+
+- **A pause between calls** for each service, never shorter than its default.
+- **A cap per sync and a cap per day** (UTC). A sync that reaches its cap stops
+  and says so; it never reports the sign-in as failed, and nothing is stored as
+  "no match" because a call was held back.
+- **Slow-down handling.** When a service says to wait, the app waits as long as
+  it asks (up to 15 minutes; a longer wait rests the service instead), then retries with growing, randomised waits. Repeated slow-downs rest
+  the service for 1 hour, then 6 hours, then until midnight UTC. A run of
+  failures opens a circuit breaker for 15 minutes.
+- **A descriptive User-Agent**, `NextGame/<version> (+<address>)`, with no
+  personal data, for the services that let the app choose one. Set
+  `NG_CALLS_USER_AGENT_URL` in a fork so operators can reach its maintainers.
+  Nintendo's sign-in and parental-control calls, the PlayStation library's own
+  requests and the Xbox sign-in and linking calls keep the strings they need.
+
+The defaults are conservative. You can lower any cap or lengthen any pause in
+`.env` (`NG_CALLS_<SERVICE>_GAP_SECONDS`, `_SYNC_CAP`, `_DAY_CAP`); a cap can
+be raised only up to a fixed maximum, and a pause shorter than the default is
+ignored. The full table of defaults and maximums is in `.env.example`.
+
+To see how much of each day's allowance has been used, run `next-game status`:
+it lists every service with today's calls, its daily cap and whether it is `ok`,
+`slowed` (80% of the cap used), `paused` (resting or its circuit breaker is open, with the time it resumes) or `unknown` (the count could not be read).
+
 ## How your sign-ins are stored
 
 Xbox, PlayStation and Nintendo Switch each leave a sign-in in the database so

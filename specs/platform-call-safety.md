@@ -382,6 +382,15 @@ Status section, Settings line, `docs/platforms.md`, README note,
 count and state; the help text and its example exist; docs build rule (no
 personal paths) passes.
 
+Built (7a): `next-game status` ends with a "Platform calls today" section, one
+line per service with today's calls, its daily cap and `ok`, `slowed` or
+`paused until HH:MM UTC` (from `services/call_usage_cli.py`, which reads
+`call_policy.usage`; counts and fixed words only). It only reads, shows
+"not available right now" instead of failing, and does not start the app.
+`docs/platforms.md` has a section on unofficial routes and the limits, the
+README links to it, and `docs/commands.md`, `.env.example` and the User-Agent
+notes are brought up to date. The Settings line in the web app (7b) is next.
+
 ---
 
 ## 5. Open questions
@@ -418,4 +427,5 @@ Each has a recommendation in plain words.
 | 2026-12-27 | Phase 5b: HowLongToBeat searches on the shared rules, counted as the requests they make; a failed search is no longer read as "not listed" | Claude |
 | 2026-12-27 | Phase 5c: Steam storefront, SteamSpy and review calls on the shared rules; an outage is no longer stored as "no tags" | Claude |
 | 2026-12-27 | Phase 6: descriptive User-Agent for every client that can choose one; Nintendo and PlayStation documented as exceptions | Claude |
+| 2026-12-28 | Phase 7a: platform call usage in `next-game status`; docs and README note on unofficial routes and limits | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
