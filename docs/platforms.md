@@ -46,7 +46,7 @@ The defaults are conservative. You can lower any cap or lengthen any pause in
 be raised only up to a fixed maximum, and a pause shorter than the default is
 ignored. The full table of defaults and maximums is in `.env.example`.
 
-To see how much of each day's allowance has been used, run `next-game status`:
+To see how much of each day's allowance has been used, open **Settings → Platforms** (the "Platform calls today" line under the list) or run `next-game status`:
 it lists every service with today's calls, its daily cap and whether it is `ok`,
 `slowed` (80% of the cap used), `paused` (resting or its circuit breaker is open, with the time it resumes) or `unknown` (the count could not be read).
 

@@ -36,7 +36,7 @@ from database import get_db
 from models import User
 from models import PlatformAccount, UserGame, UserGameSource
 from services.rate_limiter import RateLimitTimeout
-from services import nintendo, play_changes, ps_plus_sync, psn, sync_messages, sync_state, token_crypto, xbox
+from services import call_policy, nintendo, play_changes, ps_plus_sync, psn, sync_messages, sync_state, token_crypto, xbox
 
 router = APIRouter()
 
@@ -285,6 +285,35 @@ def list_platforms(user: User = Depends(current_user), db: Session = Depends(get
             ),
         })
     return out
+
+
+@router.get("/call-usage")
+def call_usage(user: User = Depends(current_user)):
+    """Today's outbound calls per service against its daily cap (UTC day).
+
+    Counts and fixed state words only, shared by the whole install; see
+    specs/platform-call-safety.md. A count that cannot be read is null, never zero.
+    """
+    now = datetime.now(timezone.utc)
+    rows = call_policy.usage(settings.redis_url, now=now.timestamp())
+    return {
+        "day": now.strftime("%Y-%m-%d"),
+        "services": [
+            {
+                "service": row["service"],
+                "label": call_policy.label(row["service"]),
+                "calls_today": row["calls_today"],
+                "day_cap": row["day_cap"],
+                "state": row["state"],
+                "paused_until": (
+                    datetime.fromtimestamp(row["paused_until"], tz=timezone.utc).isoformat()
+                    if row["paused_until"] is not None
+                    else None
+                ),
+            }
+            for row in rows
+        ],
+    }
 
 
 # ── Xbox — OAuth redirect flow ──────────────────────────────────────────────

@@ -879,6 +879,25 @@ export interface PlatformAccount {
   unavailable_detail?: string | null
 }
 
+export interface CallUsageRow {
+  service: string
+  label: string
+  /** null when the count cannot be read: never shown as zero. */
+  calls_today: number | null
+  day_cap: number
+  state: "ok" | "slowed" | "paused" | "unknown"
+  paused_until: string | null
+}
+
+export interface CallUsage {
+  day: string
+  services: CallUsageRow[]
+}
+
+/** Today's outbound calls per service against its daily cap. Counts only. */
+export const getCallUsage = (): Promise<CallUsage> =>
+  apiFetch("/api/platforms/call-usage")
+
 export interface PlatformSyncStatus {
   status: "not_linked" | "never_synced" | "syncing" | "complete" | "error"
   game_count?: number

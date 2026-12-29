@@ -389,7 +389,12 @@ line per service with today's calls, its daily cap and `ok`, `slowed` or
 "not available right now" instead of failing, and does not start the app.
 `docs/platforms.md` has a section on unofficial routes and the limits, the
 README links to it, and `docs/commands.md`, `.env.example` and the User-Agent
-notes are brought up to date. The Settings line in the web app (7b) is next.
+notes are brought up to date. 
+Built (7b): `GET /api/platforms/call-usage` returns the same rows (label,
+calls today or null, daily cap, state, when a rest ends) and Settings →
+Platforms shows them in one expandable line under the platform list
+(`components/CallUsageLine.tsx`). A count that cannot be read shows as "?",
+never zero; a failed load shows nothing.
 
 ---
 
@@ -428,4 +433,5 @@ Each has a recommendation in plain words.
 | 2026-12-27 | Phase 5c: Steam storefront, SteamSpy and review calls on the shared rules; an outage is no longer stored as "no tags" | Claude |
 | 2026-12-27 | Phase 6: descriptive User-Agent for every client that can choose one; Nintendo and PlayStation documented as exceptions | Claude |
 | 2026-12-28 | Phase 7a: platform call usage in `next-game status`; docs and README note on unofficial routes and limits | Claude |
+| 2026-12-29 | Phase 7b: platform call usage line in Settings → Platforms | Claude |
 | 2026-12-25 | Review fixes: 3 s Xbox gap, resume order, ceilings above defaults, named settings and fixed numbers, auth errors immediate, library hook required, PSN fix first, phases split | Claude |
