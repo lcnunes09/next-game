@@ -2721,7 +2721,7 @@ def build_training_examples(db: Session, user: User) -> list[dict]:
         # Negative (0):
         #   - Explicit dislike feedback
         #   - Minimal playtime (<60 min) and not favorite
-        #   - Abandoned/paused status
+        #   - Abandoned status (paused is neutral; see specs/active-status.md)
         #   - Low rating (≤4)
 
         if feedback_type == "like":
@@ -2734,7 +2734,7 @@ def build_training_examples(db: Session, user: User) -> list[dict]:
             label = 0
         elif ug.playtime_minutes >= 60 or ug.status in ('played', 'playing') or ug.is_favorite:
             label = 1
-        elif ug.status in ('abandoned', 'paused'):
+        elif ug.status == 'abandoned':
             label = 0
         elif ug.game_id in outcome_positive_game_ids:
             # Only lifts the plain short-playtime negative below; an

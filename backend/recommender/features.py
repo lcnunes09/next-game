@@ -88,15 +88,14 @@ def calculate_implicit_score(
         elif personal_rating <= 4:
             score -= (5 - personal_rating) * 1.5
 
-    # Status signals
+    # Status signals — paused is deliberately neutral (0.0): stepping away
+    # from a game does not imply disliking it (see specs/active-status.md).
     if status == "played":
         score += 2.0
     elif status == "playing":
         score += 1.5
     elif status == "abandoned":
         score -= 3.0
-    elif status == "paused":
-        score -= 1.0
 
     # Achievement completion (0-1 scale)
     if achievement_progress >= 0.8:
