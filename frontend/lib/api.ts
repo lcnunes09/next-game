@@ -958,3 +958,57 @@ export const getPsPlusCatalogStatus = (): Promise<PsPlusCatalogStatus> =>
 
 export const unlinkPlatform = (platform: string): Promise<void> =>
   apiFetch(`/api/platforms/${platform}`, { method: "DELETE" })
+
+// ── NotebookLM Export (see specs/notebook-export.md) ──────────────────────────
+
+export interface NotebookExportFileMeta {
+  filename: string
+  size_bytes: number
+}
+
+export interface NotebookExportSummary {
+  generated_at: string
+  total_bytes: number
+  part_count: number
+  files: NotebookExportFileMeta[]
+  game_count: number
+  wishlist_count: number
+  review_count: number
+  note_count: number
+  recommendation_count: number
+  feedback_count: number
+  chat_session_count: number
+  chat_message_count: number
+}
+
+export interface NotebookExportStatus {
+  status: "idle" | "running" | "done" | "error"
+  progress: number
+  step: string
+  started_at?: string | null
+  completed_at?: string | null
+  error?: string | null
+  summary?: NotebookExportSummary | null
+}
+
+export interface NotebookExportFileContent {
+  filename: string
+  content: string
+  size_bytes: number
+}
+
+export interface NotebookExportPayload {
+  generated_at: string
+  total_bytes: number
+  part_count: number
+  files: NotebookExportFileContent[]
+}
+
+export const startNotebookExport = (): Promise<NotebookExportStatus> =>
+  apiFetch(`/api/export/notebook/start`, { method: "POST" })
+
+export const getNotebookExportStatus = (): Promise<NotebookExportStatus> =>
+  apiFetch(`/api/export/notebook/status`)
+
+export const downloadNotebookExport = (): Promise<NotebookExportPayload> =>
+  apiFetch(`/api/export/notebook/download`)

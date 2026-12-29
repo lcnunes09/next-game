@@ -22,6 +22,7 @@ import {
 } from "@/lib/api"
 import type { Session } from "@/lib/auth"
 import { TimeZoneCard } from "@/components/settings/TimeZoneCard"
+import { NotebookExportCard } from "@/components/settings/NotebookExportCard"
 import { availableTimeZones, deviceTimeZone } from "@/lib/timeZones"
 
 /** Steam account, taste profile + questionnaire, status recalculation, account deletion. */
@@ -640,6 +641,9 @@ export function ProfileTab({ session }: { session: Session | null }) {
           {recalculating ? "Recalculating…" : "Update Statuses"}
         </Button>
       </Card>
+
+      {/* NotebookLM export */}
+      <NotebookExportCard />
 
       {/* Danger zone */}
       <Card className="border-danger-600/25 p-6">
