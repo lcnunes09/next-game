@@ -14,6 +14,7 @@ import {
   type PlatformAccount, type PlatformSyncStatus,
 } from "@/lib/api"
 import { nintendoLinkErrorMessage } from "@/lib/nintendoLink"
+import { CallUsageLine } from "@/components/CallUsageLine"
 import { emptySyncNote } from "@/lib/syncSources"
 import { toast } from "sonner"
 
@@ -542,6 +543,8 @@ export function PlatformsTab() {
         authorisation are removed. Syncing only ever happens when you press Sync —
         nothing runs on a schedule for Xbox, PlayStation, or Nintendo Switch.
       </p>
+
+      <CallUsageLine />
     </section>
   )
 }

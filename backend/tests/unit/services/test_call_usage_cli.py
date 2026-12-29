@@ -96,3 +96,8 @@ def test_the_longer_of_a_rest_and_a_breaker_is_shown(_fake_redis):
     _fake_redis.set("calls:igdb:breaker", repr(NOW + 900), ex=900)
     _, lines = call_usage_cli.run(["status"], now=NOW)
     assert "paused until 13:00 UTC" in _by_service(lines)["igdb"]
+
+
+def test_every_service_has_its_own_name_for_people():
+    labels = [call_policy.label(service) for service in call_policy.SERVICES]
+    assert all(labels) and len(set(labels)) == len(labels)

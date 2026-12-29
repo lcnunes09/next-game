@@ -468,6 +468,18 @@ def wait_for_gap(redis_url: Optional[str], service: str, *, timeout: float = 60.
 
 # ── Visibility ───────────────────────────────────────────────────────────────
 
+_LABELS = {
+    "xbox": "Xbox", "psn": "PlayStation", "nintendo": "Nintendo Switch", "steam_web": "Steam",
+    "steam_store": "Steam store", "steamspy": "SteamSpy", "igdb": "IGDB", "hltb": "HowLongToBeat",
+}
+
+
+def label(service: str) -> str:
+    """The name a person knows the service by."""
+    _spec_for(service)
+    return _LABELS.get(service, service)
+
+
 def usage(redis_url: Optional[str], *, now: Optional[float] = None) -> list[dict]:
     """Per service: calls today, the day cap and a state: ok, slowed, paused
     (a rest or an open circuit breaker) or unknown (the count cannot be read)."""
