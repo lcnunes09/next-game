@@ -29,29 +29,33 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>,
 }))
 
-vi.mock("@/lib/api", () => ({
-  updateUserGame: vi.fn(),
-  getLlmStatus: () => Promise.resolve({ state: "unloaded", model: "m", expires_at: null }),
-  // A game with no steam_appid triggers the component's own background
-  // enrichment effect (unrelated to Save/Hide) — mocked so it resolves
-  // quietly instead of an unhandled rejection when tests use that case.
-  apiFetch: vi.fn().mockResolvedValue({}),
-  recheckHltb: vi.fn(),
-  recheckIgdb: vi.fn(),
-  manualIgdbMatch: vi.fn(),
-  retryEnrichment: vi.fn(),
-  manualHltbMatch: vi.fn(),
-  updateSourceFormat: vi.fn(),
-  addSource: vi.fn(),
-  removeSource: vi.fn(),
-  setSourceCurrent: vi.fn(),
-  correctSourcePlatform: vi.fn(),
-  getGamePlatformRefs: vi.fn().mockResolvedValue([]),
-  unlinkPlatformRef: vi.fn(),
-  getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
-  createReview: vi.fn(),
-  updateReview: vi.fn(),
-}))
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api")
+  return {
+    ...actual,
+    updateUserGame: vi.fn(),
+    getLlmStatus: () => Promise.resolve({ state: "unloaded", model: "m", expires_at: null }),
+    // A game with no steam_appid triggers the component's own background
+    // enrichment effect (unrelated to Save/Hide) — mocked so it resolves
+    // quietly instead of an unhandled rejection when tests use that case.
+    apiFetch: vi.fn().mockResolvedValue({}),
+    recheckHltb: vi.fn(),
+    recheckIgdb: vi.fn(),
+    manualIgdbMatch: vi.fn(),
+    retryEnrichment: vi.fn(),
+    manualHltbMatch: vi.fn(),
+    updateSourceFormat: vi.fn(),
+    addSource: vi.fn(),
+    removeSource: vi.fn(),
+    setSourceCurrent: vi.fn(),
+    correctSourcePlatform: vi.fn(),
+    getGamePlatformRefs: vi.fn().mockResolvedValue([]),
+    unlinkPlatformRef: vi.fn(),
+    getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
+    createReview: vi.fn(),
+    updateReview: vi.fn(),
+  }
+})
 
 function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
   return {
@@ -2295,6 +2299,106 @@ describe("GameDetailModal", () => {
       await waitFor(() => expect(unlinkPlatformRef).toHaveBeenCalledWith(1, 11))
       await waitFor(() => expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument())
       expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/sync/i))
+    })
+
+    it("does not fetch or show the Split / Unlink section when in_library is false", async () => {
+      const { getGamePlatformRefs } = await import("@/lib/api")
+
+      renderModal({ ...freshGame(), in_library: false })
+
+      expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /Unlink/i })).not.toBeInTheDocument()
+      expect(getGamePlatformRefs).not.toHaveBeenCalled()
+    })
+
+    it("keeps duplicate IDs visible and does not call unlinkPlatformRef when cancel is clicked", async () => {
+      const { getGamePlatformRefs, unlinkPlatformRef } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+      ])
+
+      renderModal(freshGame())
+
+      await userEvent.click(await screen.findByRole("button", { name: "Unlink NPWR-222" }))
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+
+      expect(unlinkPlatformRef).not.toHaveBeenCalled()
+      expect(screen.getByText(/Split \/ Unlink/i)).toBeInTheDocument()
+      expect(screen.getByText("CUSA-111")).toBeInTheDocument()
+      expect(screen.getByText("NPWR-222")).toBeInTheDocument()
+    })
+
+    it("shows a specific error toast and refreshes refs when unlinkPlatformRef rejects with 409", async () => {
+      const { ApiError, getGamePlatformRefs, unlinkPlatformRef } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      vi.mocked(getGamePlatformRefs)
+        .mockResolvedValueOnce([
+          { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+          { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+        ])
+        .mockResolvedValueOnce([
+          { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        ])
+      vi.mocked(unlinkPlatformRef).mockRejectedValueOnce(new ApiError(409, "last ref"))
+
+      renderModal(freshGame())
+
+      await userEvent.click(await screen.findByRole("button", { name: "Unlink NPWR-222" }))
+      await userEvent.click(screen.getByRole("button", { name: "Unlink" }))
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/last platform id/i))
+      )
+      await waitFor(() => expect(getGamePlatformRefs).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument())
+    })
+
+    it("immediately clears duplicate refs and any open unlink dialog when switching games", async () => {
+      const { getGamePlatformRefs } = await import("@/lib/api")
+      let resolveGameB!: (refs: { id: number; platform: string; platform_game_id: string }[]) => void
+      const gameBPending = new Promise<{ id: number; platform: string; platform_game_id: string }[]>(
+        (resolve) => {
+          resolveGameB = resolve
+        }
+      )
+
+      vi.mocked(getGamePlatformRefs)
+        .mockResolvedValueOnce([
+          { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+          { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+        ])
+        .mockReturnValueOnce(gameBPending)
+
+      const gameA = freshGame()
+      const gameB = makeUserGame({
+        id: 2,
+        game: {
+          ...freshGame().game,
+          id: 2,
+          name: "Game B",
+        },
+      })
+
+      const { rerender } = render(
+        <GameDetailModal userGame={gameA} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      await userEvent.click(await screen.findByRole("button", { name: "Unlink NPWR-222" }))
+      expect(screen.getByText(/Unlink platform ID\?/i)).toBeInTheDocument()
+
+      rerender(
+        <GameDetailModal userGame={gameB} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      await waitFor(() => expect(screen.queryByText("CUSA-111")).not.toBeInTheDocument())
+      expect(screen.queryByText("NPWR-222")).not.toBeInTheDocument()
+      expect(screen.queryByText(/Unlink platform ID\?/i)).not.toBeInTheDocument()
+
+      await act(async () => {
+        resolveGameB([])
+        await gameBPending
+      })
     })
   })
 })
