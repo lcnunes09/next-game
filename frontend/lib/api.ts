@@ -1,4 +1,4 @@
-import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead } from "@/types"
+import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -117,11 +117,53 @@ export function mergeLibraryGames(payload: {
   loser_game_id: number
   winner_game_id: number
   allow_same_platform_conflict?: boolean
-}): Promise<UserGame> {
-  return apiFetch<UserGame>("/api/library/merge", {
+}): Promise<LibraryMergeResponse> {
+  return apiFetch<LibraryMergeResponse>("/api/library/merge", {
     method: "POST",
     body: JSON.stringify(payload),
   })
+}
+
+export function getRecentMerges(opts?: {
+  includeUndone?: boolean
+  limit?: number
+}): Promise<MergeHistoryEntry[]> {
+  const qs = new URLSearchParams()
+  if (opts?.includeUndone) qs.set("include_undone", "true")
+  if (opts?.limit !== undefined) qs.set("limit", String(opts.limit))
+  const suffix = qs.toString()
+  return apiFetch<MergeHistoryEntry[]>(`/api/library/merges${suffix ? `?${suffix}` : ""}`)
+}
+
+export function undoLibraryMerge(mergeId: number): Promise<UndoMergeResponse> {
+  return apiFetch<UndoMergeResponse>(`/api/library/merges/${mergeId}/undo`, {
+    method: "POST",
+  })
+}
+
+export function extractUndoErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    const jsonStart = err.message.indexOf("{")
+    if (jsonStart !== -1) {
+      try {
+        const parsed = JSON.parse(err.message.slice(jsonStart)) as {
+          detail?: string | { message?: string }
+        }
+        if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+          return parsed.detail
+        }
+        if (parsed.detail && typeof parsed.detail === "object" && parsed.detail.message) {
+          return parsed.detail.message
+        }
+      } catch {
+        // Fall through to generic message
+      }
+    }
+    if (err.status === 409) {
+      return "Could not undo this merge because of a conflict with current library data."
+    }
+  }
+  return "Failed to undo merge."
 }
 
 export function getGamePlatformRefs(gameId: number): Promise<GamePlatformRef[]> {
@@ -737,6 +779,7 @@ export interface UserProfile {
   auto_pause_months: number
   auto_pause_require_other_game: boolean
   active_window_days: number
+  merge_history_retention_days?: number
   created_at: string
   updated_at: string
 }
@@ -782,6 +825,7 @@ export const updateProfile = (
     auto_pause_months?: number
     auto_pause_require_other_game?: boolean
     active_window_days?: number
+    merge_history_retention_days?: number
   }
 ): Promise<UserProfile> =>
   apiFetch(`/api/profile`, {

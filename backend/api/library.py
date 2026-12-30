@@ -13,10 +13,13 @@ from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_messages, sync_state, sync_status
-from models import User, UserGame, UserGameSource, Game, GamePlatformRef, SubscriptionCatalogEntry
+from models import User, UserGame, UserGameSource, Game, GamePlatformRef, MergeHistory, SubscriptionCatalogEntry
 from schemas import (
     GamePlatformRefRead,
     LibraryMergeRequest,
+    LibraryMergeResponse,
+    MergeHistoryRead,
+    UndoMergeResponse,
     UnlinkPlatformRefResponse,
     UserGameRead,
     UserGameUpdate,
@@ -573,7 +576,7 @@ def unlink_game_platform_ref(
     )
 
 
-@router.post("/merge", response_model=UserGameRead)
+@router.post("/merge", response_model=LibraryMergeResponse)
 def merge_library_games(
     payload: LibraryMergeRequest,
     user: User = Depends(current_user),
@@ -621,7 +624,15 @@ def merge_library_games(
             },
         )
 
-    survivor = game_merge.merge(db, loser=loser, winner=winner)
+    retention_days = user.merge_history_retention_days if user.merge_history_retention_days is not None else 90
+    survivor, history = game_merge.merge_and_record(
+        db,
+        user_id=user.id,
+        loser=loser,
+        winner=winner,
+        merge_source="manual",
+        retention_days=retention_days,
+    )
     db.commit()
     library_changed(user.id)
 
@@ -632,7 +643,108 @@ def merge_library_games(
         .first()
     )
     activity.attach_activity_flags(db, user.id, [ug])
-    return ug
+    base = UserGameRead.model_validate(ug).model_dump()
+    return LibraryMergeResponse(**base, merge_id=history.id)
+
+
+@router.get("/merges", response_model=list[MergeHistoryRead])
+def list_recent_merges(
+    include_undone: bool = Query(False),
+    limit: int = Query(20, ge=1, le=100),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Return recent merge history rows for the current user, newest first."""
+    from services import game_merge
+
+    query = db.query(MergeHistory).filter(MergeHistory.user_id == user.id)
+    if not include_undone:
+        query = query.filter(MergeHistory.undone_at.is_(None))
+    rows = query.order_by(MergeHistory.created_at.desc(), MergeHistory.id.desc()).limit(limit).all()
+
+    results: list[MergeHistoryRead] = []
+    for row in rows:
+        can_undo = (
+            row.undone_at is None
+            and db.get(Game, row.winner_game_id) is not None
+            and not game_merge.has_newer_merge(db, user.id, row)
+        )
+        results.append(
+            MergeHistoryRead(
+                id=row.id,
+                winner_game_id=row.winner_game_id,
+                loser_game_id=row.loser_game_id,
+                winner_name=row.winner_name,
+                loser_name=row.loser_name,
+                merge_source=row.merge_source,
+                created_at=row.created_at,
+                undone_at=row.undone_at,
+                can_undo=can_undo,
+            )
+        )
+    return results
+
+
+@router.post("/merges/{merge_id}/undo", response_model=UndoMergeResponse)
+def undo_library_merge(
+    merge_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Undo a recorded manual merge and restore both library entries."""
+    from services import game_merge
+    from services.library_cache import library_changed
+
+    try:
+        result = game_merge.undo_merge(db, user_id=user.id, merge_id=merge_id)
+    except game_merge.MergeUndoError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        )
+
+    if result.restored_user_game is None or result.winner_user_game is None:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "undo_incomplete",
+                "message": "Could not restore both library entries for this merge.",
+            },
+        )
+
+    db.commit()
+    library_changed(user.id)
+
+    restored_ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == result.restored_user_game.id)
+        .first()
+    )
+    winner_ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.id == result.winner_user_game.id)
+        .first()
+    )
+    if restored_ug is None or winner_ug is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "undo_incomplete",
+                "message": "Could not reload both library entries after undoing the merge.",
+            },
+        )
+    activity.attach_activity_flags(db, user.id, [restored_ug, winner_ug])
+
+    return UndoMergeResponse(
+        merge_id=result.merge_id,
+        restored=UserGameRead.model_validate(restored_ug),
+        winner=UserGameRead.model_validate(winner_ug),
+        undone_at=result.undone_at,
+    )
 
 
 @router.post("/recalculate-statuses")

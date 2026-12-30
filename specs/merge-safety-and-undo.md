@@ -204,8 +204,9 @@ Each phase maps to **one focused PR**. Phases 1 and 2 are independent of each ot
 **Changes**:
 - `backend/models.py`:
   - Add `MergeHistory` model (`merge_history` table) using `json_column()` for `snapshot_json`.
+  - Add `merge_history_retention_days` column on `User` (`users.merge_history_retention_days`, integer non-null, default `90`, `0` = never prune).
 - `backend/alembic/versions/0083_merge_history.py`:
-  - Create `merge_history` table with indexes on `user_id` and `created_at` (`down_revision = "0082"`), with matching `downgrade()`.
+  - Add `users.merge_history_retention_days` (`server_default="90"`) and create `merge_history` table with indexes on `user_id` and `created_at` (`down_revision = "0082"`), with matching `downgrade()`.
 - `backend/services/game_merge.py`:
   - Add `build_merge_snapshot(db, loser, winner) -> dict` capturing losing `Game`, `UserGame`, `UserGameSource` rows, moved `GamePlatformRef` rows, repointed child rows, and exact pre-/post-values for fields updated on `winner` / surviving `UserGame` / surviving `UserGameSource`.
   - Add `record_merge_history(db, user_id, loser, winner, snapshot, merge_source="manual") -> MergeHistory` called inside the same transaction before `db.delete(loser)` in `merge_library_games`.
@@ -267,3 +268,4 @@ All open questions resolved on 2026-12-30:
 |---|---|---|
 | 2026-12-30 | Initial spec drafted covering Phase 1 (conflict friction), Phase 2 (split/unlink platform ref), and Phase 3 (merge history snapshot & undo) | spec-writer |
 | 2026-12-30 | Spec approved; recorded Phase 3 decisions (manual-only snapshotting, `LibraryMergeResponse` with `merge_id`, configurable retention pruning in Settings) | owner |
+| 2026-12-30 | Phase 3 implemented: `users.merge_history_retention_days` + `merge_history` table (`0083_merge_history.py`), manual merge snapshotting/pruning/undo endpoints, Library post-merge Undo banner, and Settings Recent Merges card | builder |

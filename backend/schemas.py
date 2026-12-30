@@ -211,6 +211,29 @@ class UserGameRead(BaseModel):
         return game_details_state(self.game)
 
 
+class LibraryMergeResponse(UserGameRead):
+    merge_id: int
+
+
+class MergeHistoryRead(BaseModel):
+    id: int
+    winner_game_id: int
+    loser_game_id: int
+    winner_name: str
+    loser_name: str
+    merge_source: str
+    created_at: datetime
+    undone_at: Optional[datetime] = None
+    can_undo: bool
+
+
+class UndoMergeResponse(BaseModel):
+    merge_id: int
+    restored: UserGameRead
+    winner: UserGameRead
+    undone_at: datetime
+
+
 # ── Recommendation ────────────────────────────────────────────
 
 class RecommendationRead(BaseModel):
@@ -546,6 +569,7 @@ class UserProfileUpdate(BaseModel):
     auto_pause_months: Optional[int] = Field(default=None, ge=1, le=24)
     auto_pause_require_other_game: Optional[bool] = None
     active_window_days: Optional[int] = Field(default=None, ge=1, le=90)
+    merge_history_retention_days: Optional[int] = Field(default=None, ge=0, le=3650)
 
 class UserProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -567,6 +591,7 @@ class UserProfileRead(BaseModel):
     auto_pause_months: int = 2
     auto_pause_require_other_game: bool = True
     active_window_days: int = 7
+    merge_history_retention_days: int = 90
     created_at: datetime
     updated_at: datetime
 

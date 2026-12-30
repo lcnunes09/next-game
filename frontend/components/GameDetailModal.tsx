@@ -17,7 +17,7 @@ import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreCol
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
-import type { UserGame, UserGameSource, GamePlatformRef, GameStatus } from "@/types"
+import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus } from "@/types"
 import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef } from "@/lib/api"
 import { toast } from "sonner"
 
@@ -36,7 +36,7 @@ interface GameDetailModalProps {
   onOpenChange: (open: boolean) => void
   onUpdate?: (updated: UserGame) => void
   libraryGames?: UserGame[]
-  onMerge?: (survivor: UserGame) => void
+  onMerge?: (survivor: LibraryMergeResponse, loserName?: string) => void
 }
 
 export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate, libraryGames, onMerge }: GameDetailModalProps) {
@@ -1449,8 +1449,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         onOpenChange={setShowMergeDialog}
         currentGame={userGame}
         libraryGames={libraryGames}
-        onMerged={(survivor) => {
-          onMerge(survivor)
+        onMerged={(survivor, loserName) => {
+          onMerge(survivor, loserName)
         }}
       />
     )}

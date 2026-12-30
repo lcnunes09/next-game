@@ -133,6 +133,29 @@ export interface UnlinkPlatformRefResponse {
   remaining_refs: GamePlatformRef[]
 }
 
+export interface LibraryMergeResponse extends UserGame {
+  merge_id: number
+}
+
+export interface MergeHistoryEntry {
+  id: number
+  winner_game_id: number
+  loser_game_id: number
+  winner_name: string
+  loser_name: string
+  merge_source: string
+  created_at: string
+  undone_at: string | null
+  can_undo: boolean
+}
+
+export interface UndoMergeResponse {
+  merge_id: number
+  restored: UserGame
+  winner: UserGame
+  undone_at: string
+}
+
 export interface Recommendation {
   id: number
   game_id: number  // Foreign key to game

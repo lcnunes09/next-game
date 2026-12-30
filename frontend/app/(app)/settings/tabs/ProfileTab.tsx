@@ -22,6 +22,7 @@ import {
 } from "@/lib/api"
 import type { Session } from "@/lib/auth"
 import { ActivitySettingsCard } from "@/components/settings/ActivitySettingsCard"
+import { MergeHistorySettingsCard } from "@/components/settings/MergeHistorySettingsCard"
 import { TimeZoneCard } from "@/components/settings/TimeZoneCard"
 import { NotebookExportCard } from "@/components/settings/NotebookExportCard"
 import { availableTimeZones, deviceTimeZone } from "@/lib/timeZones"
@@ -617,6 +618,11 @@ export function ProfileTab({ session }: { session: Session | null }) {
       {/* Activity window & opt-in auto-pause */}
       {userProfile && (
         <ActivitySettingsCard profile={userProfile} onSaved={setUserProfile} />
+      )}
+
+      {/* Merge history & snapshot retention */}
+      {userProfile && (
+        <MergeHistorySettingsCard profile={userProfile} onSaved={setUserProfile} />
       )}
 
       {/* Game statuses */}

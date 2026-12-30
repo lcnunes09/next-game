@@ -77,7 +77,8 @@ describe("MergeGameDialog", () => {
     const user = userEvent.setup()
     const onMerged = vi.fn()
     const onOpenChange = vi.fn()
-    vi.mocked(mergeLibraryGames).mockResolvedValue(dup)
+    const dupMerged = { ...dup, merge_id: 101 }
+    vi.mocked(mergeLibraryGames).mockResolvedValue(dupMerged)
 
     render(
       <MergeGameDialog
@@ -103,7 +104,7 @@ describe("MergeGameDialog", () => {
         allow_same_platform_conflict: false,
       })
     })
-    expect(onMerged).toHaveBeenCalledWith(dup)
+    expect(onMerged).toHaveBeenCalledWith(dupMerged, current.game.name)
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
@@ -117,7 +118,7 @@ describe("MergeGameDialog", () => {
           'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA19500_00\'] and [\'NPWR20850_00\']). Confirm if you want to merge them anyway."}}'
         )
       )
-      .mockResolvedValueOnce(current)
+      .mockResolvedValueOnce({ ...current, merge_id: 102 })
 
     render(
       <MergeGameDialog
@@ -164,7 +165,7 @@ describe("MergeGameDialog", () => {
         allow_same_platform_conflict: true,
       })
     })
-    expect(onMerged).toHaveBeenCalledWith(current)
+    expect(onMerged).toHaveBeenCalledWith({ ...current, merge_id: 102 }, dup.game.name)
   })
 
   it("falls back to raw detail message when 409 message cannot be parsed", async () => {
