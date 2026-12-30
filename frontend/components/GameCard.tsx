@@ -303,7 +303,7 @@ function GameCardImpl({
 
         {/* Genres, or a placeholder while details load. Library rows carry
             details_state and always reserve the row; catalog rows do not. */}
-        {userGame.details_state === "pending" ? (
+        {userGame.details_state === "pending" && (!game.genres || game.genres.length === 0) ? (
           <div data-slot="details" className={DETAILS_SLOT}>
             <DetailsPlaceholder />
           </div>

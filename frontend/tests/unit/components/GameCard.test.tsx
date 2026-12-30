@@ -779,12 +779,20 @@ describe("GameCard - Catalog HLTB Enrichment Scenarios", () => {
 describe("GameCard details placeholder", () => {
   const slot = (container: HTMLElement) => container.querySelector("[data-slot='details']")
 
-  it("shows a hidden shimmer and screen-reader text while details are pending", () => {
-    const { container } = render(<GameCard userGame={makeUserGame({ details_state: "pending" })} />)
+  it("shows a hidden shimmer and screen-reader text while details are pending and genres are empty", () => {
+    const ug = makeUserGame({ details_state: "pending", game: { ...makeUserGame().game, genres: [] } })
+    const { container } = render(<GameCard userGame={ug} />)
     expect(screen.getByText("Details loading")).toHaveClass("sr-only")
     const shimmer = slot(container)?.querySelector("[aria-hidden='true']")
     expect(shimmer).toHaveClass("skeleton-shimmer")
     expect(screen.queryByText("Action")).not.toBeInTheDocument()
+  })
+
+  it("shows already-loaded genres immediately even while details_state is still pending", () => {
+    const { container } = render(<GameCard userGame={makeUserGame({ details_state: "pending" })} />)
+    expect(screen.getByText("Action")).toBeInTheDocument()
+    expect(screen.queryByText("Details loading")).not.toBeInTheDocument()
+    expect(slot(container)?.querySelector(".skeleton-shimmer")).toBeNull()
   })
 
   it.each(["ready", "unavailable"] as const)("shows no placeholder once details are %s", (state) => {
