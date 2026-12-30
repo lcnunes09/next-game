@@ -51,6 +51,8 @@ vi.mock("@/lib/api", async () => {
     correctSourcePlatform: vi.fn(),
     getGamePlatformRefs: vi.fn().mockResolvedValue([]),
     unlinkPlatformRef: vi.fn(),
+    getRecentMerges: vi.fn().mockResolvedValue([]),
+    undoLibraryMerge: vi.fn(),
     getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
     createReview: vi.fn(),
     updateReview: vi.fn(),
@@ -127,10 +129,11 @@ describe("GameDetailModal", () => {
     // resetAllMocks wipes the module-level default set in vi.mock above —
     // re-establish it so the background-enrichment effect (unrelated to
     // what most tests exercise) resolves quietly instead of throwing.
-    const { apiFetch, getReviewForGame, updateUserGame, getGamePlatformRefs } = await import("@/lib/api")
+    const { apiFetch, getReviewForGame, updateUserGame, getGamePlatformRefs, getRecentMerges } = await import("@/lib/api")
     ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({})
     ;(getReviewForGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("404"))
     ;(getGamePlatformRefs as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(getRecentMerges as ReturnType<typeof vi.fn>).mockResolvedValue([])
     // Default resolution so an auto-save incidental to a test that isn't
     // about saving (or the flush-on-unmount effect, at teardown) doesn't
     // throw — tests that care about the payload override this themselves.
@@ -2399,6 +2402,205 @@ describe("GameDetailModal", () => {
         resolveGameB([])
         await gameBPending
       })
+    })
+  })
+
+  describe("Persistent Undo merge inside GameDetailModal", () => {
+    const freshGame = () =>
+      makeUserGame({
+        id: 1,
+        game: {
+          ...makeUserGame().game,
+          id: 1,
+          name: "Merged Winner",
+          igdb_enriched_at: "2026-01-01T00:00:00",
+          hltb_enriched_at: "2026-01-01T00:00:00",
+          steam_tags: [],
+        },
+      })
+
+    const reversibleMerge = {
+      id: 42,
+      winner_game_id: 1,
+      loser_game_id: 2,
+      winner_name: "Merged Winner",
+      loser_name: "Duplicate Copy",
+      merge_source: "manual" as const,
+      created_at: "2026-12-30T10:00:00Z",
+      undone_at: null,
+      can_undo: true,
+    }
+
+    it("hides the merge undo block when there are no reversible merges and no duplicate refs", async () => {
+      const { getRecentMerges, getGamePlatformRefs } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+      ])
+      vi.mocked(getRecentMerges).mockResolvedValueOnce([])
+
+      render(
+        <GameDetailModal userGame={freshGame()} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      await waitFor(() =>
+        expect(getRecentMerges).toHaveBeenCalledWith({
+          winner_game_id: 1,
+          includeUndone: false,
+          limit: 5,
+        })
+      )
+      expect(screen.queryByRole("button", { name: /undo merge/i })).not.toBeInTheDocument()
+      expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument()
+    })
+
+    it("shows Undo merge even when there are no duplicate platform refs", async () => {
+      const { getRecentMerges, getGamePlatformRefs } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "steam", platform_game_id: "123" },
+        { id: 11, platform: "playstation", platform_game_id: "CUSA-111" },
+      ])
+      vi.mocked(getRecentMerges).mockResolvedValueOnce([reversibleMerge])
+
+      render(
+        <GameDetailModal userGame={freshGame()} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      expect(await screen.findByText("Duplicate Copy")).toBeInTheDocument()
+      expect(screen.getByText(/Merged with/i)).toHaveTextContent(/Merged with Duplicate Copy/i)
+      expect(screen.getByRole("button", { name: /undo merge/i })).toBeInTheDocument()
+      expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument()
+    })
+
+    it("shows both Undo merge and Split / Unlink when both exist", async () => {
+      const { getRecentMerges, getGamePlatformRefs } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+      ])
+      vi.mocked(getRecentMerges).mockResolvedValueOnce([reversibleMerge])
+
+      render(
+        <GameDetailModal userGame={freshGame()} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      expect(await screen.findByText("Duplicate Copy")).toBeInTheDocument()
+      expect(screen.getByText(/Merged with/i)).toHaveTextContent(/Merged with Duplicate Copy/i)
+      expect(screen.getByRole("button", { name: /undo merge/i })).toBeInTheDocument()
+      expect(screen.getByText(/Split \/ Unlink/i)).toBeInTheDocument()
+    })
+
+    it("calls undoLibraryMerge, refreshes refs and merges, notifies parent, and shows toast", async () => {
+      const { getRecentMerges, getGamePlatformRefs, undoLibraryMerge } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      const onUpdate = vi.fn()
+      const onLibraryChanged = vi.fn()
+      const winner = freshGame()
+      const restored = makeUserGame({
+        id: 2,
+        game: { ...freshGame().game, id: 2, name: "Duplicate Copy" },
+      })
+
+      vi.mocked(getGamePlatformRefs)
+        .mockResolvedValueOnce([
+          { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+          { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+        ])
+        .mockResolvedValueOnce([
+          { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        ])
+      vi.mocked(getRecentMerges)
+        .mockResolvedValueOnce([reversibleMerge])
+        .mockResolvedValueOnce([])
+      vi.mocked(undoLibraryMerge).mockResolvedValueOnce({
+        merge_id: 42,
+        undone_at: "2026-12-30T11:00:00Z",
+        winner,
+        restored,
+      })
+
+      render(
+        <GameDetailModal
+          userGame={winner}
+          open={true}
+          onOpenChange={vi.fn()}
+          onUpdate={onUpdate}
+          onLibraryChanged={onLibraryChanged}
+        />
+      )
+
+      await userEvent.click(await screen.findByRole("button", { name: /undo merge/i }))
+
+      await waitFor(() => expect(undoLibraryMerge).toHaveBeenCalledWith(42))
+      await waitFor(() => expect(getRecentMerges).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(getGamePlatformRefs).toHaveBeenCalledTimes(2))
+      expect(onUpdate).toHaveBeenCalledWith(winner)
+      expect(onLibraryChanged).toHaveBeenCalledTimes(1)
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/restored/i))
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /undo merge/i })).not.toBeInTheDocument()
+      )
+    })
+
+    it("surfaces backend detail.message via toast on 409 undo conflict", async () => {
+      const { ApiError, getRecentMerges, undoLibraryMerge } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      vi.mocked(getRecentMerges).mockResolvedValueOnce([reversibleMerge])
+      vi.mocked(undoLibraryMerge).mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"newer_merge_exists","message":"Undo the newer merge involving this game first."}}'
+        )
+      )
+
+      render(
+        <GameDetailModal userGame={freshGame()} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      await userEvent.click(await screen.findByRole("button", { name: /undo merge/i }))
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith("Undo the newer merge involving this game first.")
+      )
+    })
+
+    it("clears stale merge entries immediately when switching games and ignores late responses", async () => {
+      const { getRecentMerges } = await import("@/lib/api")
+      let resolveGameA!: (rows: (typeof reversibleMerge)[]) => void
+      const gameAPending = new Promise<(typeof reversibleMerge)[]>((resolve) => {
+        resolveGameA = resolve
+      })
+
+      vi.mocked(getRecentMerges)
+        .mockReturnValueOnce(gameAPending)
+        .mockResolvedValueOnce([])
+
+      const gameA = freshGame()
+      const gameB = makeUserGame({
+        id: 2,
+        game: { ...freshGame().game, id: 2, name: "Game B" },
+      })
+
+      const { rerender } = render(
+        <GameDetailModal userGame={gameA} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      rerender(
+        <GameDetailModal userGame={gameB} open={true} onOpenChange={vi.fn()} onUpdate={vi.fn()} />
+      )
+
+      await waitFor(() =>
+        expect(getRecentMerges).toHaveBeenCalledWith({
+          winner_game_id: 2,
+          includeUndone: false,
+          limit: 5,
+        })
+      )
+
+      await act(async () => {
+        resolveGameA([reversibleMerge])
+        await gameAPending
+      })
+      expect(screen.queryByText("Duplicate Copy")).not.toBeInTheDocument()
     })
   })
 })
