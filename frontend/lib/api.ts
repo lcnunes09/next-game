@@ -113,6 +113,17 @@ export function correctSourcePlatform(sourceId: number, platform: string): Promi
   })
 }
 
+export function mergeLibraryGames(payload: {
+  loser_game_id: number
+  winner_game_id: number
+  allow_same_platform_conflict?: boolean
+}): Promise<UserGame> {
+  return apiFetch<UserGame>("/api/library/merge", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })
+}
+
 export function triggerSync(
     opts?: { force?: boolean }
 ): Promise<{ status: string }> {

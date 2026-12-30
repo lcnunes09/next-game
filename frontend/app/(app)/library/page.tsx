@@ -798,6 +798,11 @@ export default function LibraryPage() {
           open={modalOpen}
           onOpenChange={setModalOpen}
           onUpdate={handleGameUpdate}
+          libraryGames={allGames}
+          onMerge={(survivor) => {
+            setSelectedGame(survivor)
+            void loadLibrary({ silent: true })
+          }}
         />
       )}
     </>

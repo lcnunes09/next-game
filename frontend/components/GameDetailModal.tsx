@@ -12,6 +12,7 @@ import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { InfoTooltip } from "@/components/InfoTooltip"
+import { MergeGameDialog } from "@/components/MergeGameDialog"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, heroImageSrcs } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
@@ -34,9 +35,11 @@ interface GameDetailModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onUpdate?: (updated: UserGame) => void
+  libraryGames?: UserGame[]
+  onMerge?: (survivor: UserGame) => void
 }
 
-export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate }: GameDetailModalProps) {
+export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate, libraryGames, onMerge }: GameDetailModalProps) {
   const [game, setGame] = useState(userGame?.game || gameOnly)
   // isLibraryGame: a userGame object exists at all — true for a real
   // library entry AND for a catalog row the user doesn't own yet (the
@@ -81,6 +84,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [addSourcePlatform, setAddSourcePlatform] = useState<string>(ADDABLE_PLATFORM_CONFIG[0].value)
   const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
   const [submittingAddSource, setSubmittingAddSource] = useState(false)
+  const [showMergeDialog, setShowMergeDialog] = useState(false)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
   const [fieldsSaveState, setFieldsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
@@ -949,6 +953,15 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                     + Add another copy
                   </button>
                 )}
+                {inLibrary && libraryGames && libraryGames.length > 1 && onMerge && (
+                  <button
+                    type="button"
+                    onClick={() => setShowMergeDialog(true)}
+                    className="rounded-full border border-dashed border-bg-border px-2.5 py-1 text-xs text-text-muted hover:border-purple-500/40 hover:text-text-secondary"
+                  >
+                    Merge duplicate
+                  </button>
+                )}
                 {localSources.length > 1 && (
                   <InfoTooltip ariaLabel="Where these totals come from">
                     <p className="mb-1.5 font-medium text-text-primary">
@@ -1269,6 +1282,17 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         </div>
       </DialogContent>
     </Dialog>
+    {userGame && inLibrary && libraryGames && onMerge && (
+      <MergeGameDialog
+        open={showMergeDialog}
+        onOpenChange={setShowMergeDialog}
+        currentGame={userGame}
+        libraryGames={libraryGames}
+        onMerged={(survivor) => {
+          onMerge(survivor)
+        }}
+      />
+    )}
     <ConfirmDialog
       open={pendingRemoval !== null}
       onOpenChange={(next) => {
