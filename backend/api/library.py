@@ -650,6 +650,7 @@ def merge_library_games(
 @router.get("/merges", response_model=list[MergeHistoryRead])
 def list_recent_merges(
     include_undone: bool = Query(False),
+    winner_game_id: Optional[int] = Query(None),
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -658,6 +659,8 @@ def list_recent_merges(
     from services import game_merge
 
     query = db.query(MergeHistory).filter(MergeHistory.user_id == user.id)
+    if winner_game_id is not None:
+        query = query.filter(MergeHistory.winner_game_id == winner_game_id)
     if not include_undone:
         query = query.filter(MergeHistory.undone_at.is_(None))
     rows = query.order_by(MergeHistory.created_at.desc(), MergeHistory.id.desc()).limit(limit).all()
