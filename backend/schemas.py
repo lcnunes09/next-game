@@ -113,6 +113,12 @@ class UserGameUpdate(BaseModel):
     hidden: Optional[bool] = None
     is_favorite: Optional[bool] = None
 
+
+class LibraryMergeRequest(BaseModel):
+    loser_game_id: int
+    winner_game_id: int
+    allow_same_platform_conflict: bool = False
+
 class UserGameSourceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

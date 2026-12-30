@@ -14,7 +14,7 @@ from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_messages, sync_state, sync_status
 from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
-from schemas import UserGameRead, UserGameUpdate, VALID_STATUSES
+from schemas import LibraryMergeRequest, UserGameRead, UserGameUpdate, VALID_STATUSES
 from services import activity, library_rollup
 from services.library_rollup import compute_auto_status
 
@@ -474,6 +474,68 @@ def set_source_current(
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.id == user_game_id)
+        .first()
+    )
+    activity.attach_activity_flags(db, user.id, [ug])
+    return ug
+
+
+@router.post("/merge", response_model=UserGameRead)
+def merge_library_games(
+    payload: LibraryMergeRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Manually fold a duplicate library entry (`loser_game_id`) into `winner_game_id`.
+
+    Refuses with HTTP 409 when both entries carry distinct platform IDs on the
+    same platform unless `allow_same_platform_conflict` is explicitly True.
+    """
+    from services import game_merge
+    from services.library_cache import library_changed
+
+    if payload.loser_game_id == payload.winner_game_id:
+        raise HTTPException(status_code=400, detail="Cannot merge a game into itself")
+
+    loser_ug = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == payload.loser_game_id)
+        .first()
+    )
+    winner_ug = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == payload.winner_game_id)
+        .first()
+    )
+    if loser_ug is None or winner_ug is None:
+        raise HTTPException(status_code=404, detail="One or both games were not found in your library")
+
+    loser = db.query(Game).filter(Game.id == payload.loser_game_id).first()
+    winner = db.query(Game).filter(Game.id == payload.winner_game_id).first()
+    if loser is None or winner is None:
+        raise HTTPException(status_code=404, detail="One or both games were not found")
+
+    conflict_reason = game_merge.conflicts(db, loser=loser, winner=winner)
+    if conflict_reason is not None and not payload.allow_same_platform_conflict:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "same_platform_conflict",
+                "message": (
+                    f"These entries appear to be separate purchases ({conflict_reason}). "
+                    "Confirm if you want to merge them anyway."
+                ),
+            },
+        )
+
+    survivor = game_merge.merge(db, loser=loser, winner=winner)
+    db.commit()
+    library_changed(user.id)
+
+    ug = (
+        db.query(UserGame)
+        .options(joinedload(UserGame.game), joinedload(UserGame.sources))
+        .filter(UserGame.user_id == user.id, UserGame.game_id == survivor.id)
         .first()
     )
     activity.attach_activity_flags(db, user.id, [ug])
