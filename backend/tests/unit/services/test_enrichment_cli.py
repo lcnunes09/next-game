@@ -96,6 +96,28 @@ class TestRetry:
         assert (game.hltb_attempts, game.hltb_last_error) == (0, None)
         assert "IGDB: no match found" in lines and "HowLongToBeat: found times" in lines
 
+    def test_retry_all_resets_gave_up_games_and_leaves_no_match_alone(self, db):
+        a = _gave_up(db, "Failed One")
+        b = _gave_up(db, "Failed Two")
+        no_match = _pending(db, "No Match", igdb_enriched_at=datetime.now(timezone.utc), igdb_match_method="none")
+        make_user_game(db, make_user(db), no_match)
+        with patch.object(cli, "_clear_cooldown") as mock_clear:
+            code, lines = cli.run(["retry", "--all"], db)
+        assert code == 0
+        assert "Reset 2 gave-up games." in lines[0]
+        db.refresh(a)
+        db.refresh(b)
+        db.refresh(no_match)
+        assert (a.hltb_attempts, a.hltb_last_error) == (0, None)
+        assert (b.hltb_attempts, b.hltb_last_error) == (0, None)
+        assert no_match.igdb_match_method == "none"
+        assert mock_clear.call_count == 2
+
+    def test_retry_all_reports_when_none_gave_up(self, db):
+        code, lines = cli.run(["retry", "--all"], db)
+        assert code == 0
+        assert lines == ["No gave-up games to retry."]
+
 
 class TestLookupNow:
     def test_reports_each_outcome_without_a_message(self, db, monkeypatch):

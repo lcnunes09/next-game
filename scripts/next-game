@@ -594,7 +594,7 @@ render_help_catalog() {
     "Steam's list of offered achievements is remembered for a day, so one a developer" \
     "added very recently may be left out until the next day's sync or run." \
     "Example: next-game data achievements --all --apply"
-  help_cmd "data enrichment" "data enrichment status|retry <game>" "data enrichment status" \
+  help_cmd "data enrichment" "data enrichment status|retry <game>|--all" "data enrichment status" \
     "Inspect or retry failed IGDB and HowLongToBeat lookups." "" \
     "A game's genres, play-time estimates and IGDB rating come from IGDB and" \
     "HowLongToBeat. A lookup that fails is retried with growing waits (15 minutes," \
@@ -603,7 +603,9 @@ render_help_catalog() {
     "no IGDB match (counts first, then one line per game, with the kind of the last" \
     "error, never a message). retry starts one game over and asks both sites right" \
     "now, printing what each said; <game> is part of its name (in quotes if it has" \
-    "spaces) or the number status shows. It prints game names. Needs the app running."
+    "spaces) or the number status shows. retry --all resets every gave-up game so" \
+    "the hourly enrichment job picks them back up automatically (no_match rows are" \
+    "left alone). It prints game names. Needs the app running."
   help_cmd "data recs-compare" "data recs-compare [folder]" "data recs-compare" \
     "Compare recommendation rankers on your library (read-only)." "" \
     "Check whether a heavier ranking method would pick your games better than the" \
@@ -1142,9 +1144,9 @@ cmd_unlock_dates() {
 cmd_enrichment() {
   local sub="${1:-}"
   case "$sub" in
-    status) [[ $# -eq 1 ]] || die "Usage: next-game data enrichment status | retry <game name or number>" ;;
-    retry) [[ $# -eq 2 && -n "$2" ]] || die "Usage: next-game data enrichment status | retry <game name or number>" ;;
-    *) die "Usage: next-game data enrichment status | retry <game name or number>" ;;
+    status) [[ $# -eq 1 ]] || die "Usage: next-game data enrichment status | retry <game name or number>|--all" ;;
+    retry) [[ $# -eq 2 && -n "$2" ]] || die "Usage: next-game data enrichment status | retry <game name or number>|--all" ;;
+    *) die "Usage: next-game data enrichment status | retry <game name or number>|--all" ;;
   esac
   ensure_backend
   compose exec -T backend python -m services.enrichment_cli "$@" \
