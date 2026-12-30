@@ -1469,20 +1469,48 @@ describe_stamp() {
   return 0
 }
 
+# Tree hash of a top-level folder inside a commit or tree object; empty if missing.
+subtree_hash() { git rev-parse -q --verify "${1}:${2}" 2>/dev/null || true; }
+
+# True when a service's container stamp matches the checked-out code for its folder.
+# Falls back to comparing the whole commit/tree when the build was dirty or the
+# folder does not exist (e.g. minimal repos in tests).
+service_stamp_matches() {
+  local stamp="$1" folder="$2" current_sha="$3" current_tree="$4"
+  local sha _ tree dirty
+  IFS='|' read -r sha _ tree dirty _ <<< "$stamp"
+  [[ "$sha" == "$current_sha" && "$tree" == "$current_tree" ]] && return 0
+  if [[ "$dirty" != "true" && -n "$sha" && -n "$current_tree" ]]; then
+    local built_sub current_sub
+    built_sub="$(subtree_hash "$sha" "$folder")"
+    current_sub="$(subtree_hash "$current_tree" "$folder")"
+    if [[ -n "$built_sub" && -n "$current_sub" && "$built_sub" == "$current_sub" ]]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
 # Prints the running and checked-out builds. Returns 1 when they differ.
 report_build() {
-  local quiet="${1:-}" backend frontend current_sha current_tree stale=0 unknown=0 stamp sha tree
+  local quiet="${1:-}" backend frontend current_sha current_tree stale_backend=0 stale_frontend=0 unknown=0 sha
   backend="$(running_stamp backend)"
   frontend="$(running_stamp frontend)"
   current_sha="$(head_sha)"
   current_tree="$(working_tree_hash)"
-  for stamp in "$backend" "$frontend"; do
-    [[ -z "$stamp" ]] && continue
-    IFS='|' read -r sha _ tree _ <<< "$stamp"
+  if [[ -n "$backend" ]]; then
+    IFS='|' read -r sha _ <<< "$backend"
     if [[ -z "$sha" ]]; then unknown=1
-    elif [[ "$sha" != "$current_sha" || "$tree" != "$current_tree" ]]; then stale=1
+    elif ! service_stamp_matches "$backend" backend "$current_sha" "$current_tree"; then stale_backend=1
     fi
-  done
+  fi
+  if [[ -n "$frontend" ]]; then
+    IFS='|' read -r sha _ <<< "$frontend"
+    if [[ -z "$sha" ]]; then unknown=1
+    elif ! service_stamp_matches "$frontend" frontend "$current_sha" "$current_tree"; then stale_frontend=1
+    fi
+  fi
+  local stale=$(( stale_backend + stale_frontend ))
   [[ -n "$quiet" ]] && (( stale + unknown == 0 )) && return 0
   if [[ -z "$backend$frontend" ]]; then
     say "Running:     nothing (the app is stopped)"
@@ -1497,8 +1525,12 @@ report_build() {
   if tree_is_dirty; then checked_out+=" (with uncommitted changes)"; fi
   say "Checked out: $checked_out"
   if (( stale )); then
+    local cmd="next-game rebuild"
+    if (( stale_backend && ! stale_frontend )); then cmd="next-game rebuild backend"
+    elif (( stale_frontend && ! stale_backend )); then cmd="next-game rebuild frontend"
+    fi
     printf '\n!!! WARNING: the running app is NOT the code that is checked out.\n'
-    printf '!!! Run: next-game rebuild\n\n'
+    printf '!!! Run: %s\n\n' "$cmd"
     return 1
   fi
   if (( unknown )); then
