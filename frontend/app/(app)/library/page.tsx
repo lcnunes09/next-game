@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { RefreshCw, Loader2, AlertCircle, AlertTriangle, Gamepad2, RotateCcw, Zap } from "lucide-react"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
+import { ActiveGameCard } from "@/components/ActiveGameCard"
 import { EmptyState } from "@/components/ui/empty-state"
 import { PageHeader } from "@/components/layout/PageHeader"
 import { navIcon } from "@/lib/nav"
@@ -666,16 +667,13 @@ export default function LibraryPage() {
                     </span>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                   {activeGames.map((ug) => (
-                    <GameCard
+                    <ActiveGameCard
                       key={`active-${ug.game.id}`}
                       userGame={ug}
                       priority
-                      usePortraitCover
                       onClick={handleCardClick}
-                      onFavoriteToggle={ug.in_library !== false ? handleGameUpdate : undefined}
-                      onWishlistToggle={handleWishlistToggle}
                     />
                   ))}
                 </div>

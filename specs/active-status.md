@@ -109,6 +109,18 @@ This spec turns that single bloated list into a clean three-tier lifecycle:
 **Test plan**:
 - Unit + E2E for tab/shelf/glow, undated banner/filter/badge, and Stats alignment.
 
+### Phase 4 — Compact horizontal Actively Playing card (Option A)
+
+**Goal**: Differentiate the **Actively Playing** shelf visually from the portrait library grid below while removing redundant metadata.
+
+**Changes**:
+- `frontend/components/ActiveGameCard.tsx` — compact horizontal card (`3:4` cover thumbnail, title with matching `title` attribute, owned platform glyphs, compact playtime/HLTB/progress row, and smart progress bar: achievements → HLTB story progress → recency fallback). Omits redundant `"Playing"` badge, genres, release-platform chips, and cover action overlays.
+- `frontend/app/(app)/library/page.tsx` — render `ActiveGameCard` inside the Actively Playing shelf (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3`).
+
+**Test plan**:
+- Unit: `frontend/tests/unit/components/ActiveGameCard.test.tsx` and updated `frontend/tests/unit/app/library-active.test.tsx`.
+- E2E + a11y: full pre-push Playwright + axe WCAG 2.1 AA gate.
+
 ---
 
 ## 5. Open questions
@@ -124,3 +136,4 @@ This spec turns that single bloated list into a clean three-tier lifecycle:
 | 2026-12-17 | Spec drafted from a request for an Active state (games opened or played in the last 7 days) and a dedicated section for it. Status `review`; no code written. |
 | 2026-12-29 | Revised with opt-in Auto-Pause settings (off by default; configurable months + require-other-game guard), configurable `active_window_days`, unlocked auto-pause semantics, undated-game highlight flag, neutral `paused` recommender scoring, preview endpoint, and 3-phase rollout. Status set to `in-progress` for Phase 1. |
 | 2026-12-29 | Completed Phase 1 (PR #464), Phase 2 (PR #466), and Phase 3 (Library Actively Playing tab/shelf/glow, undated Playing banner/filter/badge/modal note, Stats alignment, and cross-platform Game Statuses copy). Status set to `done`. |
+| 2026-12-29 | Added Phase 4: compact horizontal `ActiveGameCard` (Option A) with smart progress bar fallback (achievements → HLTB story progress → recency) for the Actively Playing shelf. Status remains `done`. |
