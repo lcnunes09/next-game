@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { ArrowLeftRight, AlertTriangle, Loader2, Merge, Search } from "lucide-react"
 import { toast } from "sonner"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
@@ -38,7 +38,7 @@ function parseIdList(raw: string): string[] {
 function extractConflictMessage(raw: string): string {
   const fallback =
     "Both entries appear to be separate purchases on the same platform. Confirm to merge them anyway."
-  if (!raw || raw === "API error") return fallback
+  if (!raw || /^API error(\s+\d+)?:\s*$/.test(raw)) return fallback
   const jsonStart = raw.indexOf("{")
   if (jsonStart !== -1) {
     try {
@@ -94,6 +94,7 @@ export function MergeGameDialog({
   libraryGames,
   onMerged,
 }: MergeGameDialogProps) {
+  const conflictAckId = useId()
   const [query, setQuery] = useState("")
   const [otherGameId, setOtherGameId] = useState<number | null>(null)
   const [keepCurrent, setKeepCurrent] = useState(true)
@@ -273,11 +274,11 @@ export function MergeGameDialog({
                 )}
               </div>
               <label
-                htmlFor="merge-conflict-ack"
+                htmlFor={conflictAckId}
                 className="flex cursor-pointer items-start gap-2 rounded border border-warning-500/20 bg-warning-500/5 px-2.5 py-2 text-warning-100"
               >
                 <input
-                  id="merge-conflict-ack"
+                  id={conflictAckId}
                   type="checkbox"
                   checked={conflictAcknowledged}
                   onChange={(e) => setConflictAcknowledged(e.target.checked)}

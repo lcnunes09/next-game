@@ -134,8 +134,14 @@ describe("MergeGameDialog", () => {
 
     const alert = await screen.findByRole("alert")
     expect(alert).toHaveTextContent("PS4")
-    expect(alert).toHaveTextContent("CUSA19500_00")
-    expect(alert).toHaveTextContent("NPWR20850_00")
+    const listItems = alert.querySelectorAll("li")
+    expect(listItems).toHaveLength(2)
+    expect(listItems[0]).toHaveTextContent(/Keep \(Mass Effect\):/i)
+    expect(listItems[0]).toHaveTextContent("NPWR20850_00")
+    expect(listItems[0]).not.toHaveTextContent("CUSA19500_00")
+    expect(listItems[1]).toHaveTextContent(/Merge into it \(Legendary Edition: Mass Effect\):/i)
+    expect(listItems[1]).toHaveTextContent("CUSA19500_00")
+    expect(listItems[1]).not.toHaveTextContent("NPWR20850_00")
     expect(alert).not.toHaveTextContent('{"detail"')
 
     const mergeAnyway = screen.getByRole("button", { name: "Merge anyway" })
@@ -187,6 +193,90 @@ describe("MergeGameDialog", () => {
     expect(alert).toHaveTextContent("These entries conflict in an unexpected format.")
     expect(alert).not.toHaveTextContent('{"detail"')
     expect(screen.getByRole("button", { name: "Merge anyway" })).toBeDisabled()
+  })
+
+  it("displays multiple platform IDs on their respective keep and merge lines", async () => {
+    const user = userEvent.setup()
+    vi.mocked(mergeLibraryGames).mockRejectedValueOnce(
+      new ApiError(
+        409,
+        'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA1\', \'CUSA2\'] and [\'NPWR1\', \'NPWR2\']). Confirm if you want to merge them anyway."}}'
+      )
+    )
+
+    render(
+      <MergeGameDialog
+        open
+        onOpenChange={vi.fn()}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+
+    const alert = await screen.findByRole("alert")
+    const listItems = alert.querySelectorAll("li")
+    expect(listItems).toHaveLength(2)
+    expect(listItems[0]).toHaveTextContent("NPWR1, NPWR2")
+    expect(listItems[1]).toHaveTextContent("CUSA1, CUSA2")
+  })
+
+  it("falls back to the raw detail message when either conflict ID list is empty", async () => {
+    const user = userEvent.setup()
+    const rawDetail =
+      "These entries appear to be separate purchases (owned separately on ps4: [] and ['NPWR20850_00']). Confirm if you want to merge them anyway."
+    vi.mocked(mergeLibraryGames).mockRejectedValueOnce(
+      new ApiError(
+        409,
+        `API error 409: {"detail":{"code":"same_platform_conflict","message":"${rawDetail}"}}`
+      )
+    )
+
+    render(
+      <MergeGameDialog
+        open
+        onOpenChange={vi.fn()}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent(rawDetail)
+    expect(alert.querySelectorAll("li")).toHaveLength(0)
+  })
+
+  it("falls back to a default message when the 409 response body is empty", async () => {
+    const user = userEvent.setup()
+    vi.mocked(mergeLibraryGames).mockRejectedValueOnce(
+      new ApiError(409, "API error 409: ")
+    )
+
+    render(
+      <MergeGameDialog
+        open
+        onOpenChange={vi.fn()}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent(
+      "Both entries appear to be separate purchases on the same platform. Confirm to merge them anyway."
+    )
+    expect(alert).not.toHaveTextContent("API error 409")
   })
 
   it("resets conflict warning and acknowledgement checkbox when swapping keep/merge", async () => {
