@@ -9,6 +9,12 @@ from database import get_db
 from models import Game
 from config import get_settings
 from services.redis_client import safe_redis_from_url
+from services.igdb_catalog import (
+    MASTER_DB_PROGRESS_KEY,
+    MASTER_DB_CANCELLED_KEY,
+    MASTER_DB_PROGRESS_TTL,
+    MASTER_DB_CANCELLED_TTL,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -24,6 +30,7 @@ def get_master_db_status(db: Session = Depends(get_db)):
     - idle: no ingestion running
     - in_progress: ingestion running (returns batch:total:count)
     - complete: ingestion finished
+    - held_back: paused by IGDB call policy / rate limit
     - failed: last ingestion failed
     """
     redis_client = safe_redis_from_url(settings.redis_url)
@@ -32,8 +39,7 @@ def get_master_db_status(db: Session = Depends(get_db)):
     total_games = db.query(Game).count()
 
     # Get progress from Redis
-    progress_raw = redis_client.get("master_db_progress") if redis_client else None
-    last_batch_raw = redis_client.get("master_db_last_batch") if redis_client else None
+    progress_raw = redis_client.get(MASTER_DB_PROGRESS_KEY) if redis_client else None
     
     if not progress_raw:
         return {
@@ -44,17 +50,10 @@ def get_master_db_status(db: Session = Depends(get_db)):
     
     progress_str = progress_raw.decode()
     
-    if progress_str == "complete":
+    if progress_str in ("idle", "complete", "failed", "held_back"):
         return {
             "total_games": total_games,
-            "status": "complete",
-            "progress": None,
-        }
-    
-    if progress_str == "failed":
-        return {
-            "total_games": total_games,
-            "status": "failed",
+            "status": progress_str,
             "progress": None,
         }
     
@@ -95,12 +94,12 @@ def start_master_db_ingestion():
     from tasks.sync_tasks import ingest_master_database_task
     
     redis_client = safe_redis_from_url(settings.redis_url)
-    progress_raw = redis_client.get("master_db_progress") if redis_client else None
+    progress_raw = redis_client.get(MASTER_DB_PROGRESS_KEY) if redis_client else None
     
     # Check if already running
     if progress_raw:
         progress_str = progress_raw.decode()
-        if progress_str not in ["complete", "failed", "idle"]:
+        if progress_str not in ["complete", "failed", "idle", "held_back"]:
             # Already in progress
             parts = progress_str.split(":")
             if len(parts) == 3:
@@ -109,6 +108,9 @@ def start_master_db_ingestion():
                     "message": "Ingestion is already in progress",
                 }
     
+    if redis_client:
+        redis_client.delete(MASTER_DB_CANCELLED_KEY)
+
     # Start task
     task = ingest_master_database_task.delay()
     
@@ -123,11 +125,12 @@ def start_master_db_ingestion():
 def cancel_master_db_ingestion():
     """
     Cancel running master database ingestion.
-    Progress is preserved for resume.
+    Progress is preserved for resume and auto-resume stays paused until resumed manually.
     """
     redis_client = safe_redis_from_url(settings.redis_url)
     if redis_client:
-        redis_client.setex("master_db_progress", 7200, "idle")
+        redis_client.setex(MASTER_DB_PROGRESS_KEY, MASTER_DB_PROGRESS_TTL, "idle")
+        redis_client.setex(MASTER_DB_CANCELLED_KEY, MASTER_DB_CANCELLED_TTL, "1")
     
     return {
         "status": "cancelled",
