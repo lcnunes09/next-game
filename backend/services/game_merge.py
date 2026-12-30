@@ -344,9 +344,32 @@ _SOURCE_GAP_FIELDS = (
 )
 
 
+_ACHIEVEMENT_FIELDS = (
+    "achievements_unlocked", "achievements_total", "completion_pct",
+    "points_earned", "points_total",
+)
+
+
+def _extra_has_fuller_achievements(target: UserGameSource, extra: UserGameSource) -> bool:
+    """True when `extra` carries a strictly fuller achievement list than `target`."""
+    if extra.achievements_total is None or target.achievements_total is None:
+        return False
+    if extra.achievements_total > target.achievements_total:
+        return True
+    if extra.achievements_total == target.achievements_total:
+        return (extra.achievements_unlocked or 0) > (target.achievements_unlocked or 0)
+    return False
+
+
 def _fill_source_gaps(target: UserGameSource, extra: UserGameSource) -> None:
-    """Take anything `target` is missing from `extra` — never overwrite what
-    it already has. `extra` is deleted by the caller right after this."""
+    """Take anything `target` is missing from `extra`, and prefer the fuller
+    achievement list when both same-platform sources report totals. `extra` is
+    deleted by the caller right after this."""
+    if _extra_has_fuller_achievements(target, extra):
+        for field in _ACHIEVEMENT_FIELDS:
+            value = getattr(extra, field, None)
+            if value is not None:
+                setattr(target, field, value)
     for field in _SOURCE_GAP_FIELDS:
         if getattr(target, field, None) is None and getattr(extra, field, None) is not None:
             setattr(target, field, getattr(extra, field))

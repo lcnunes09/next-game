@@ -93,5 +93,7 @@ class TestMergeLibraryGames:
         )
         assert allowed.status_code == 200
         assert allowed.json()["game"]["id"] == winner.id
+        assert allowed.json()["achievement_unlocked"] == 12
+        assert allowed.json()["achievement_count"] == 35
         assert db.query(Game).filter(Game.id == loser.id).first() is None
         assert db.query(UserGame).filter(UserGame.user_id == user.id).count() == 1
