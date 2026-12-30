@@ -627,7 +627,7 @@ export interface MasterDbProgress {
 
 export interface MasterDbStatus {
   total_games: number
-  status: "idle" | "in_progress" | "complete" | "failed" | "unknown"
+  status: "idle" | "in_progress" | "complete" | "failed" | "held_back" | "unknown"
   progress: MasterDbProgress | null
 }
 

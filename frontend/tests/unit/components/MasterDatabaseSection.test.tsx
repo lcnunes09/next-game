@@ -99,6 +99,22 @@ describe("MasterDatabaseSection", () => {
     expect(screen.getByRole("button", { name: /resume/i })).toBeInTheDocument()
   })
 
+  it("displays held_back rate-limit status with auto-resume notice and Resume button", async () => {
+    vi.mocked(api.getMasterDbStatus).mockResolvedValue({
+      total_games: 2205,
+      status: "held_back",
+      progress: null,
+    })
+
+    render(<MasterDatabaseSection />)
+
+    await waitFor(() => {
+      expect(screen.getByText(/paused by igdb rate limit/i)).toBeInTheDocument()
+    })
+
+    expect(screen.getByRole("button", { name: /resume/i })).toBeInTheDocument()
+  })
+
   it("displays Resume button for incomplete ingestion", async () => {
     vi.mocked(api.getMasterDbStatus).mockResolvedValue({
       total_games: 3000, // Less than 5000 to trigger "incomplete" message
