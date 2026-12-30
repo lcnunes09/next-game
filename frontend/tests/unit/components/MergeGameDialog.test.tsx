@@ -110,7 +110,12 @@ describe("MergeGameDialog", () => {
     const user = userEvent.setup()
     const onMerged = vi.fn()
     vi.mocked(mergeLibraryGames)
-      .mockRejectedValueOnce(new ApiError(409, "These entries appear to be separate purchases"))
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4). Confirm if you want to merge them anyway."}}'
+        )
+      )
       .mockResolvedValueOnce(current)
 
     render(
@@ -127,7 +132,10 @@ describe("MergeGameDialog", () => {
     await user.click(screen.getByRole("button", { name: "Merge games" }))
 
     const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent(/separate purchases/i)
+    expect(alert).toHaveTextContent(
+      "These entries appear to be separate purchases (owned separately on ps4). Confirm if you want to merge them anyway."
+    )
+    expect(alert).not.toHaveTextContent('{"detail"')
 
     await user.click(screen.getByRole("button", { name: "Merge anyway" }))
 

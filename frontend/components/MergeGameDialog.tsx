@@ -18,6 +18,25 @@ interface MergeGameDialogProps {
   onMerged: (survivor: UserGame) => void
 }
 
+function extractConflictMessage(raw: string): string {
+  const fallback =
+    "Both entries appear to be separate purchases on the same platform. Confirm to merge them anyway."
+  if (!raw || raw === "API error") return fallback
+  const jsonStart = raw.indexOf("{")
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart)) as { detail?: { message?: string } | string }
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail
+      if (parsed.detail && typeof parsed.detail === "object" && parsed.detail.message) {
+        return parsed.detail.message
+      }
+    } catch {
+      // Fall through to returning the raw string if it is not JSON.
+    }
+  }
+  return raw
+}
+
 function summarizeGame(ug: UserGame): string {
   const parts: string[] = []
   const plats = platformsOf(ug)
@@ -85,11 +104,7 @@ export function MergeGameDialog({
       resetAndClose(false)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        const message =
-          err.message && err.message !== "API error"
-            ? err.message
-            : "Both entries appear to be separate purchases on the same platform. Confirm to merge them anyway."
-        setConflictMessage(message)
+        setConflictMessage(extractConflictMessage(err.message))
       } else {
         toast.error("Failed to merge games")
       }
