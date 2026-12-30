@@ -322,3 +322,29 @@ def test_run_auto_resume_master_db_acquires_lock_and_enqueues(db, redis_client):
     assert first == {"status": "queued"}
     assert second == {"status": "skipped", "reason": "locked"}
     mock_task.delay.assert_called_once()
+
+
+def test_master_db_celery_tasks_load_settings_locally():
+    """Both Master DB Celery task wrappers must load settings via get_settings()."""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[3] / "tasks" / "sync_tasks.py"
+    tree = ast.parse(source.read_text())
+    target_names = {"ingest_master_database_task", "auto_resume_master_database_task"}
+    found = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name in target_names
+    }
+    assert set(found) == target_names
+
+    for name, fn in found.items():
+        assigned = {
+            target.id
+            for stmt in ast.walk(fn)
+            if isinstance(stmt, ast.Assign)
+            for target in stmt.targets
+            if isinstance(target, ast.Name)
+        }
+        assert "settings" in assigned, f"{name} references settings without assigning it"

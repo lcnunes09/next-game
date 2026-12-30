@@ -2005,10 +2005,12 @@ def ingest_master_database_task(self):
     Fetches up to 10,000 games in batches of 500, with Redis DB 0 progress tracking.
     Resumable: can stop and restart without duplicates.
     """
+    from config import get_settings
     from database import SessionLocal
     from services.igdb_catalog import MASTER_DB_HELD_BACK_TTL, MASTER_DB_PROGRESS_KEY
     from services.redis_client import safe_redis_from_url
 
+    settings = get_settings()
     db = SessionLocal()
     redis_client = safe_redis_from_url(settings.redis_url)
 
@@ -2030,9 +2032,11 @@ def ingest_master_database_task(self):
 @celery_app.task(name="tasks.sync_tasks.auto_resume_master_database_task")
 def auto_resume_master_database_task():
     """Periodic safe auto-resume for incomplete Master DB ingestion."""
+    from config import get_settings
     from database import SessionLocal
     from services.redis_client import safe_redis_from_url
 
+    settings = get_settings()
     db = SessionLocal()
     redis_client = safe_redis_from_url(settings.redis_url)
     try:
