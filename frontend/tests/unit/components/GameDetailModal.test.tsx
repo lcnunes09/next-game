@@ -38,6 +38,7 @@ vi.mock("@/lib/api", () => ({
   apiFetch: vi.fn().mockResolvedValue({}),
   recheckHltb: vi.fn(),
   recheckIgdb: vi.fn(),
+  manualIgdbMatch: vi.fn(),
   retryEnrichment: vi.fn(),
   manualHltbMatch: vi.fn(),
   updateSourceFormat: vi.fn(),
@@ -2173,6 +2174,41 @@ describe("GameDetailModal", () => {
       expect(screen.getByText("Details loading")).toBeInTheDocument()
       await waitFor(() => expect(screen.queryByText("Details loading")).not.toBeInTheDocument())
       expect(screen.getByText("Strategy")).toBeInTheDocument()
+    })
+  })
+
+  describe("Wrong IGDB match fix", () => {
+    it("shows Wrong match? even when IGDB rating exists and submits pasted URL", async () => {
+      const { manualIgdbMatch } = await import("@/lib/api")
+      const base = makeUserGame()
+      const updatedGame = { ...base.game, name: "Mass Effect Legendary Edition", release_year: 2021 }
+      vi.mocked(manualIgdbMatch).mockResolvedValueOnce({ game: updatedGame })
+
+      renderModal({
+        ...base,
+        game: {
+          ...base.game,
+          name: "Mass Effect",
+          igdb_id: 73,
+          igdb_rating: 86,
+          igdb_enriched_at: "2026-01-01T00:00:00",
+          hltb_enriched_at: "2026-01-01T00:00:00",
+        },
+      })
+
+      await userEvent.click(screen.getByRole("button", { name: "Wrong match?" }))
+      await userEvent.type(
+        screen.getByLabelText("IGDB game URL"),
+        "https://www.igdb.com/games/mass-effect-legendary-edition"
+      )
+      await userEvent.click(screen.getByRole("button", { name: "Match" }))
+
+      await waitFor(() => {
+        expect(manualIgdbMatch).toHaveBeenCalledWith(
+          base.game.id,
+          "https://www.igdb.com/games/mass-effect-legendary-edition"
+        )
+      })
     })
   })
 })

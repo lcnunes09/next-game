@@ -17,7 +17,7 @@ import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, retryEnrichment } from "@/lib/api"
+import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment } from "@/lib/api"
 import { toast } from "sonner"
 
 // Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
@@ -59,6 +59,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [showHltbLinkInput, setShowHltbLinkInput] = useState(false)
   const [hltbLinkInput, setHltbLinkInput] = useState("")
   const [submittingHltbLink, setSubmittingHltbLink] = useState(false)
+  const [showIgdbLinkInput, setShowIgdbLinkInput] = useState(false)
+  const [igdbLinkInput, setIgdbLinkInput] = useState("")
+  const [submittingIgdbLink, setSubmittingIgdbLink] = useState(false)
   const [recheckingIgdb, setRecheckingIgdb] = useState(false)
   // True once the placeholders have waited too long (or the lookup request
   // failed): the view then stops shimmering and explains instead. `retryNonce`
@@ -425,6 +428,24 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       toast.error("Couldn't match that link — check it's a real howlongtobeat.com/game/... page.")
     } finally {
       setSubmittingHltbLink(false)
+    }
+  }
+
+  const handleManualIgdbMatch = async () => {
+    if (submittingIgdbLink || !igdbLinkInput.trim()) return
+    const gameId = game.id
+    const gameName = game.name
+    setSubmittingIgdbLink(true)
+    try {
+      const result = await manualIgdbMatch(gameId, igdbLinkInput.trim())
+      applyGameUpdate(gameId, result.game)
+      toast.success(`Matched "${gameName}" on IGDB`)
+      setShowIgdbLinkInput(false)
+      setIgdbLinkInput("")
+    } catch {
+      toast.error("Couldn't match that link — check it's a real igdb.com/games/... page.")
+    } finally {
+      setSubmittingIgdbLink(false)
     }
   }
 
@@ -1140,7 +1161,44 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 View on IGDB
               </a>
             )}
+            {inLibrary && game.igdb_id && !showIgdbLinkInput && (
+              <button
+                type="button"
+                onClick={() => setShowIgdbLinkInput(true)}
+                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-muted hover:text-text-secondary transition-colors underline decoration-dotted"
+              >
+                Wrong match?
+              </button>
+            )}
           </div>
+          {inLibrary && showIgdbLinkInput && (
+            <div className="-mt-2 mb-4 flex items-center gap-1.5">
+              <input
+                type="text"
+                value={igdbLinkInput}
+                onChange={(e) => setIgdbLinkInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleManualIgdbMatch()}
+                placeholder="https://www.igdb.com/games/..."
+                aria-label="IGDB game URL"
+                className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
+              />
+              <button
+                type="button"
+                onClick={handleManualIgdbMatch}
+                disabled={submittingIgdbLink || !igdbLinkInput.trim()}
+                className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {submittingIgdbLink ? "Matching…" : "Match"}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowIgdbLinkInput(false); setIgdbLinkInput("") }}
+                className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
 
           {/* Status selector - owned games only */}
           {inLibrary && (
