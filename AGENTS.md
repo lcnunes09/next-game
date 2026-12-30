@@ -312,13 +312,16 @@ Each PR must correspond to **one phase** from a spec. Never bundle multiple spec
 
 ### Get explicit sign-off before moving on
 
-**Do not start the next task until the current PR is merged (or explicitly approved to proceed).** After pushing a PR:
+- **Dependent tasks or phases** (where task N+1 builds on task N's schema, migration, or API): do not start until the current PR is merged (or explicitly approved to stack).
+- **Independent tasks** (disjoint files/areas, e.g., CLI vs. frontend vs. backend bug fix): may proceed in parallel as separate PRs each branched cleanly off `main` when the user requests or approves batching work. Never stack unrelated PRs on top of each other.
+
+After pushing a PR:
 
 1. Summarise what was built and how to verify it works (what to click, what to run).
-2. Ask the user to confirm everything looks correct.
-3. Wait for the user's go-ahead before opening the next spec or writing more code.
+2. Ask the user to confirm everything looks correct (when waiting for review before a dependent step).
+3. Wait for the user's go-ahead before opening a dependent phase or PR.
 
-This prevents a chain of dependent, unreviewed PRs that are hard to untangle.
+This prevents a chain of dependent, unreviewed PRs that are hard to untangle while letting independent work move in parallel.
 
 ### PR title and body format
 
@@ -368,13 +371,15 @@ Proposed order: 1 → 2 → 3, each as its own PR.
 Does this match your expectations, or should we reprioritise?
 ```
 
-### Step 3 — One task at a time
+### Step 3 — Independent PRs in parallel; dependent tasks sequentially
 
-Work through the list sequentially. Complete a task, commit it, get sign-off on the PR, then move to the next. Never work on two tasks in parallel within the same session.
+- **Independent tasks** (disjoint files/areas with no shared migration or API dependency) may be implemented as separate PRs, each branched cleanly off `main`, when the user approves working in parallel.
+- **Dependent tasks** remain sequential until the prerequisite PR is merged (or explicitly approved to stack).
 
 ### Rules
 
-- **Never start task N+1 while task N is awaiting review.**
+- **Never start a dependent task N+1 while task N is awaiting review.**
+- **Never stack unrelated PRs** — branch each independent PR directly off `main`.
 - **If a task turns out to be larger than estimated, stop and say so** — do not silently expand scope.
 - **If two tasks have a dependency, make it explicit** (e.g. "task 3 depends on the migration from task 2 being merged first").
 
