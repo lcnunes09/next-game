@@ -2,12 +2,15 @@
 
     python -m services.enrichment_cli status
     python -m services.enrichment_cli retry "<part of a name, or the number status shows>"
+    python -m services.enrichment_cli retry --all
 
 `status` lists games whose IGDB or HowLongToBeat lookup keeps failing, was given
 up on, or found no IGDB match for a game you own (counts first, then one line per
 game). `retry` starts one game over and asks both sites right now, printing what
-each said. Game names are printed (it is your own terminal); errors are shown as
-their class name only, never a message, address or key.
+each said. `retry --all` resets every gave-up game so the hourly enrichment job
+picks them back up automatically (no_match rows are left alone). Game names are
+printed (it is your own terminal); errors are shown as their class name only,
+never a message, address or key.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from models import Game
 from services import enrichment_state as es
 from services.rate_limiter import Lane, RateLimitTimeout
 
-USAGE = 'usage: next-game data enrichment status | next-game data enrichment retry "<game name or number>"'
+USAGE = 'usage: next-game data enrichment status | next-game data enrichment retry "<game name or number>"|--all'
 _LABEL = {"retrying": "retrying", "gave_up": "gave up", "no_match": "no match"}
 
 
@@ -80,6 +83,31 @@ def _lookup_now(db: Session, game: Game) -> list[str]:
     return lines
 
 
+def _clear_cooldown(game_id: int) -> None:
+    try:
+        from api.catalog import _ENRICH_COOLDOWN_KEY
+        from config import get_settings
+        from services.redis_client import safe_redis_from_url
+
+        client = safe_redis_from_url(get_settings().redis_url)
+        if client is not None:
+            client.delete(_ENRICH_COOLDOWN_KEY.format(game_id=game_id))
+    except Exception:  # noqa: BLE001
+        pass  # the cooldown is 30 seconds long; not worth failing the command
+
+
+def _retry_all(db: Session) -> tuple[int, list[str]]:
+    gave_up_ids = [r["id"] for r in es.stuck_games(db) if r["state"] == "gave_up"]
+    if not gave_up_ids:
+        return 0, ["No gave-up games to retry."]
+    games = db.query(Game).filter(Game.id.in_(gave_up_ids)).all()
+    for game in games:
+        es.retry_now(db, game, force=True)
+        _clear_cooldown(game.id)
+    noun = "game" if len(games) == 1 else "games"
+    return 0, [f"Reset {len(games)} gave-up {noun}. The hourly enrichment job will retry them automatically."]
+
+
 def _retry(db: Session, query: str) -> tuple[int, list[str]]:
     games = _find(db, query)
     if not games:
@@ -94,16 +122,7 @@ def _retry(db: Session, query: str) -> tuple[int, list[str]]:
     game = games[0]
     name, game_id = game.name, game.id
     es.retry_now(db, game, force=True)
-    try:
-        from api.catalog import _ENRICH_COOLDOWN_KEY
-        from config import get_settings
-        from services.redis_client import safe_redis_from_url
-
-        client = safe_redis_from_url(get_settings().redis_url)
-        if client is not None:
-            client.delete(_ENRICH_COOLDOWN_KEY.format(game_id=game_id))
-    except Exception:  # noqa: BLE001
-        pass  # the cooldown is 30 seconds long; not worth failing the command
+    _clear_cooldown(game_id)
     return 0, [f"Started {name} over."] + _lookup_now(db, game)
 
 
@@ -113,7 +132,10 @@ def run(argv: list[str], db: Session) -> tuple[int, list[str]]:
     if argv[:1] == ["retry"]:
         if len(argv) != 2 or not argv[1].strip():
             return 2, [USAGE]
-        return _retry(db, argv[1].strip())
+        target = argv[1].strip()
+        if target == "--all":
+            return _retry_all(db)
+        return _retry(db, target)
     return 2, [USAGE]
 
 

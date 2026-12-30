@@ -3377,6 +3377,12 @@ FAKE
   grep -q "services.enrichment_cli retry Grand Theft Auto VI" "$NG_TEST_CALLS"
 }
 
+@test "enrichment retry --all passes --all to the backend" {
+  run "$SCRIPTS/next-game" data enrichment retry --all
+  [ "$status" -eq 0 ]
+  grep -q "services.enrichment_cli retry --all" "$NG_TEST_CALLS"
+}
+
 @test "enrichment retry without a game shows its usage and calls nothing" {
   run "$SCRIPTS/next-game" data enrichment retry
   [ "$status" -ne 0 ]
