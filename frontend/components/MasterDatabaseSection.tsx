@@ -155,6 +155,7 @@ export function MasterDatabaseSection() {
   const isRunning = status.status === "in_progress"
   const isComplete = status.status === "complete"
   const isFailed = status.status === "failed"
+  const isHeldBack = status.status === "held_back"
   const isIdle = status.status === "idle"
 
   const percentage = status.progress?.percentage ?? 0
@@ -228,11 +229,19 @@ export function MasterDatabaseSection() {
                       </span>
                     </>
                   )}
+                  {isHeldBack && (
+                    <>
+                      <AlertTriangle className="h-4 w-4 text-warning-400" />
+                      <span className="text-text-primary">
+                        Paused by IGDB rate limit — will resume automatically once the limit resets.
+                      </span>
+                    </>
+                  )}
                   {isIdle && status.total_games > 0 && status.total_games < 5000 && (
                     <>
                       <AlertTriangle className="h-4 w-4 text-warning-400" />
                       <span className="text-text-primary">
-                        Ingestion incomplete ({status.total_games.toLocaleString()} games so far). Click Resume to continue.
+                        Ingestion incomplete ({status.total_games.toLocaleString()} games so far). Resumes automatically in the background, or click Resume now.
                       </span>
                     </>
                   )}
@@ -300,7 +309,7 @@ export function MasterDatabaseSection() {
                   Cancel
                 </Button>
               )}
-              {(isIdle || isFailed) && (
+              {(isIdle || isFailed || isHeldBack) && (
                 <Button
                   size="sm"
                   onClick={handleStart}
@@ -330,7 +339,7 @@ export function MasterDatabaseSection() {
               <li>Quality filters: rating ≥60, rating_count ≥10, must have cover image</li>
               <li>Excludes adult content (no erotic themes)</li>
               <li>Ingestion takes ~3-4 minutes and can be paused/resumed at any time</li>
-              <li>Progress is preserved across application restarts</li>
+              <li>Progress is preserved across application restarts and resumes automatically when IGDB rate limits allow</li>
             </ul>
           </div>
         </div>

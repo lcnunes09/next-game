@@ -1954,32 +1954,89 @@ def refresh_recommendations_task(self, steam_id: str):
         db.close()
 
 
+def run_auto_resume_master_db(db, redis_client, settings) -> dict:
+    """Enqueue Master DB ingestion when incomplete and IGDB call policy allows."""
+    from services.igdb_catalog import (
+        MASTER_DB_AUTO_RESUME_LOCK_KEY,
+        should_auto_resume_master_db,
+    )
+
+    ok, reason = should_auto_resume_master_db(db, redis_client, settings)
+    if not ok:
+        return {"status": "skipped", "reason": reason}
+
+    acquired = redis_client.set(MASTER_DB_AUTO_RESUME_LOCK_KEY, "1", nx=True, ex=120)
+    if not acquired:
+        return {"status": "skipped", "reason": "locked"}
+
+    ingest_master_database_task.delay()
+    return {"status": "queued"}
+
+
+def run_ingest_master_database(db, redis_client) -> dict:
+    """Core runner for Master DB ingestion using Redis DB 0 (shared with API)."""
+    from services import call_policy
+    from services.igdb_catalog import (
+        MASTER_DB_HELD_BACK_TTL,
+        MASTER_DB_PROGRESS_KEY,
+        ingest_master_database,
+    )
+
+    if redis_client is None:
+        logger.warning("ingest_master_database_task skipped: Redis DB 0 unavailable")
+        return {"status": "skipped", "reason": "redis_unavailable"}
+
+    try:
+        count = run_async(ingest_master_database(db, redis_client))
+        return {"status": "complete", "ingested": count}
+    except call_policy.HeldBack as held:
+        # A cap or rest lasts longer than a short Celery retry, so persist
+        # held_back and let auto_resume_master_database_task retry safely.
+        redis_client.setex(MASTER_DB_PROGRESS_KEY, MASTER_DB_HELD_BACK_TTL, "held_back")
+        logger.info("%s stopped: IGDB held back (%s)", "ingest_master_database_task", held.reason)
+        return {"status": "held_back", "reason": held.reason}
+
+
 @celery_app.task(name="tasks.sync_tasks.ingest_master_database_task", bind=True, max_retries=2)
 @call_policy.in_metadata_run
 def ingest_master_database_task(self):
     """
     Ingest master game database from IGDB with quality filters.
-    Fetches 15,000 games in batches of 500, with Redis-based progress tracking.
+    Fetches up to 10,000 games in batches of 500, with Redis DB 0 progress tracking.
     Resumable: can stop and restart without duplicates.
     """
     from database import SessionLocal
-    from services.igdb_catalog import ingest_master_database
-    from celery import current_app
+    from services.igdb_catalog import MASTER_DB_HELD_BACK_TTL, MASTER_DB_PROGRESS_KEY
+    from services.redis_client import safe_redis_from_url
 
     db = SessionLocal()
-    redis_client = current_app.backend.client
-    
+    redis_client = safe_redis_from_url(settings.redis_url)
+
     try:
-        count = run_async(ingest_master_database(db, redis_client))
-        return {"status": "complete", "ingested": count}
+        return run_ingest_master_database(db, redis_client)
     except call_policy.HeldBack as held:
-        # A cap or a rest lasts longer than a retry in five minutes would wait.
+        if redis_client is not None:
+            redis_client.setex(MASTER_DB_PROGRESS_KEY, MASTER_DB_HELD_BACK_TTL, "held_back")
         logger.info("%s stopped: IGDB held back (%s)", "ingest_master_database_task", held.reason)
         return {"status": "held_back", "reason": held.reason}
     except Exception as exc:
-        # Mark as failed in Redis
-        redis_client.setex("master_db_progress", 3600, "failed")
+        if redis_client is not None:
+            redis_client.setex(MASTER_DB_PROGRESS_KEY, 3600, "failed")
         raise self.retry(exc=exc, countdown=300)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="tasks.sync_tasks.auto_resume_master_database_task")
+def auto_resume_master_database_task():
+    """Periodic safe auto-resume for incomplete Master DB ingestion."""
+    from database import SessionLocal
+    from services.redis_client import safe_redis_from_url
+
+    db = SessionLocal()
+    redis_client = safe_redis_from_url(settings.redis_url)
+    try:
+        return run_auto_resume_master_db(db, redis_client, settings)
     finally:
         db.close()
 

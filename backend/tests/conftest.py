@@ -501,6 +501,12 @@ def redis_client():
     def mock_setex(key, ttl, value):
         _store[key] = value
         return True
+
+    def mock_set(key, value, ex=None, nx=False):
+        if nx and key in _store:
+            return False
+        _store[key] = value
+        return True
     
     def mock_delete(key):
         _store.pop(key, None)
@@ -508,6 +514,7 @@ def redis_client():
     
     mock_redis.get.side_effect = mock_get
     mock_redis.setex.side_effect = mock_setex
+    mock_redis.set.side_effect = mock_set
     mock_redis.delete.side_effect = mock_delete
     
     return mock_redis

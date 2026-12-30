@@ -71,6 +71,47 @@ async def test_get_master_db_status_failed(client, db, redis_client):
         assert data["progress"] is None
 
 
+async def test_get_master_db_status_held_back_and_idle(client, db, redis_client):
+    """Explicitly report held_back and idle instead of falling through to unknown."""
+    redis_client.setex("master_db_progress", 3600, "held_back")
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
+        response = await client.get("/api/master-db/status")
+        assert response.status_code == 200
+        assert response.json()["status"] == "held_back"
+
+    redis_client.setex("master_db_progress", 3600, "idle")
+    with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
+        response = await client.get("/api/master-db/status")
+        assert response.status_code == 200
+        assert response.json()["status"] == "idle"
+
+
+async def test_start_master_db_clears_cancelled_and_resumes_held_back(client, db, redis_client):
+    """Manual start clears master_db_cancelled and can resume from held_back."""
+    mock_task = Mock()
+    mock_result = Mock()
+    mock_result.id = "held-back-resume-id"
+    mock_task.delay.return_value = mock_result
+
+    mock_sync_tasks = Mock()
+    mock_sync_tasks.ingest_master_database_task = mock_task
+    sys.modules['tasks.sync_tasks'] = mock_sync_tasks
+
+    redis_client.setex("master_db_progress", 3600, "held_back")
+    redis_client.setex("master_db_cancelled", 3600, "1")
+
+    try:
+        with patch("api.master_db.safe_redis_from_url", return_value=redis_client):
+            response = await client.post("/api/master-db/start")
+            assert response.status_code == 200
+            assert response.json()["status"] == "started"
+            assert redis_client.get("master_db_cancelled") is None
+            mock_task.delay.assert_called_once()
+    finally:
+        if 'tasks.sync_tasks' in sys.modules:
+            del sys.modules['tasks.sync_tasks']
+
+
 async def test_start_master_db_ingestion(client, db, redis_client):
     """Test POST /api/master-db/start starts ingestion task."""
     # Create a mock Celery task
@@ -168,6 +209,10 @@ async def test_cancel_master_db_ingestion(client, db, redis_client):
         # Verify last_batch preserved for resume
         last_batch = redis_client.get("master_db_last_batch")
         assert last_batch.decode() == "4"
+
+        # Verify manual cancel suppresses auto-resume until restarted
+        cancelled = redis_client.get("master_db_cancelled")
+        assert cancelled.decode() == "1"
 
 
 async def test_master_db_status_with_games(client, db, redis_client):

@@ -192,3 +192,133 @@ async def test_ingest_master_database_cleans_up_unwanted_games_first(db, redis_c
         assert 2001 not in remaining_ids  # DLC removed
         assert 2002 not in remaining_ids  # Adult removed
         assert 2003 not in remaining_ids  # No genres removed
+
+
+@pytest.mark.asyncio
+async def test_ingest_master_database_stops_cleanly_when_cancelled(db, redis_client):
+    """Cancellation stops before fetching the next batch and preserves resume state."""
+    from services.igdb_catalog import (
+        MASTER_DB_CANCELLED_KEY,
+        MASTER_DB_LAST_BATCH_KEY,
+        MASTER_DB_PROGRESS_KEY,
+    )
+
+    redis_client.setex(MASTER_DB_LAST_BATCH_KEY, 3600, "2")
+    redis_client.setex(MASTER_DB_CANCELLED_KEY, 3600, "1")
+
+    with patch("services.igdb_catalog._fetch_master_batch", new_callable=AsyncMock) as mock_fetch:
+        count = await ingest_master_database(db, redis_client)
+
+    assert count == 0
+    mock_fetch.assert_not_called()
+    assert redis_client.get(MASTER_DB_PROGRESS_KEY).decode() == "idle"
+    assert redis_client.get(MASTER_DB_LAST_BATCH_KEY).decode() == "2"
+
+
+def test_should_auto_resume_master_db_guards(db, redis_client):
+    """Verify every safety guard for automatic Master DB resume."""
+    from types import SimpleNamespace
+    from services.igdb_catalog import (
+        MASTER_DB_CANCELLED_KEY,
+        MASTER_DB_LAST_BATCH_KEY,
+        MASTER_DB_PROGRESS_KEY,
+        should_auto_resume_master_db,
+    )
+
+    settings = SimpleNamespace(
+        igdb_client_id="id",
+        igdb_client_secret="secret",
+        redis_url="redis://localhost:6379/0",
+    )
+
+    # Unconfigured IGDB
+    no_igdb = SimpleNamespace(igdb_client_id="", igdb_client_secret="", redis_url=settings.redis_url)
+    assert should_auto_resume_master_db(db, redis_client, no_igdb) == (False, "igdb_unconfigured")
+
+    # Redis unavailable
+    assert should_auto_resume_master_db(db, None, settings) == (False, "redis_unavailable")
+
+    # Already complete
+    redis_client.setex(MASTER_DB_PROGRESS_KEY, 3600, "complete")
+    assert should_auto_resume_master_db(db, redis_client, settings) == (False, "already_complete")
+
+    # Already running
+    redis_client.setex(MASTER_DB_PROGRESS_KEY, 3600, "3:20:1500")
+    assert should_auto_resume_master_db(db, redis_client, settings) == (False, "already_running")
+
+    # Cancelled manually
+    redis_client.setex(MASTER_DB_PROGRESS_KEY, 3600, "idle")
+    redis_client.setex(MASTER_DB_CANCELLED_KEY, 3600, "1")
+    assert should_auto_resume_master_db(db, redis_client, settings) == (False, "cancelled")
+    redis_client.delete(MASTER_DB_CANCELLED_KEY)
+
+    # IGDB paused
+    with patch("services.call_policy.paused_until", return_value=9999999999.0):
+        assert should_auto_resume_master_db(db, redis_client, settings) == (False, "igdb_paused")
+
+    # IGDB breaker open
+    with patch("services.call_policy.paused_until", return_value=None), \
+         patch("services.call_policy.breaker_until", return_value=9999999999.0):
+        assert should_auto_resume_master_db(db, redis_client, settings) == (False, "igdb_breaker_open")
+
+    # IGDB usage unknown (fail closed)
+    with patch("services.call_policy.paused_until", return_value=None), \
+         patch("services.call_policy.breaker_until", return_value=None), \
+         patch("services.call_policy.calls_today", return_value=None):
+        assert should_auto_resume_master_db(db, redis_client, settings) == (False, "igdb_usage_unknown")
+
+    # IGDB daily budget at or above 80%
+    with patch("services.call_policy.paused_until", return_value=None), \
+         patch("services.call_policy.breaker_until", return_value=None), \
+         patch("services.call_policy.calls_today", return_value=16000):
+        assert should_auto_resume_master_db(db, redis_client, settings) == (False, "igdb_budget_high")
+
+    # Healthy headroom + incomplete (< 5000 games)
+    with patch("services.call_policy.paused_until", return_value=None), \
+         patch("services.call_policy.breaker_until", return_value=None), \
+         patch("services.call_policy.calls_today", return_value=100):
+        assert should_auto_resume_master_db(db, redis_client, settings) == (True, "ok")
+
+    # Held back state also eligible when IGDB is healthy again
+    redis_client.setex(MASTER_DB_PROGRESS_KEY, 3600, "held_back")
+    redis_client.setex(MASTER_DB_LAST_BATCH_KEY, 3600, "4")
+    with patch("services.call_policy.paused_until", return_value=None), \
+         patch("services.call_policy.breaker_until", return_value=None), \
+         patch("services.call_policy.calls_today", return_value=0):
+        assert should_auto_resume_master_db(db, redis_client, settings) == (True, "ok")
+
+
+def test_run_ingest_master_database_persists_held_back(db, redis_client):
+    """HeldBack from call_policy marks master_db_progress as held_back."""
+    from services import call_policy
+    from services.igdb_catalog import MASTER_DB_PROGRESS_KEY
+    from tasks.sync_tasks import run_ingest_master_database
+
+    blocked = call_policy.CallBlocked("igdb", call_policy.DAILY_CAP)
+    with patch("services.igdb_catalog.ingest_master_database", new_callable=AsyncMock) as mock_ingest:
+        mock_ingest.side_effect = call_policy.HeldBack(blocked)
+        result = run_ingest_master_database(db, redis_client)
+
+    assert result["status"] == "held_back"
+    assert redis_client.get(MASTER_DB_PROGRESS_KEY).decode() == "held_back"
+
+
+def test_run_auto_resume_master_db_acquires_lock_and_enqueues(db, redis_client):
+    """Auto-resume enqueues once and skips while the short lock is held."""
+    from types import SimpleNamespace
+    from tasks.sync_tasks import run_auto_resume_master_db
+
+    settings = SimpleNamespace(
+        igdb_client_id="id",
+        igdb_client_secret="secret",
+        redis_url="redis://localhost:6379/0",
+    )
+
+    with patch("services.igdb_catalog.should_auto_resume_master_db", return_value=(True, "ok")), \
+         patch("tasks.sync_tasks.ingest_master_database_task") as mock_task:
+        first = run_auto_resume_master_db(db, redis_client, settings)
+        second = run_auto_resume_master_db(db, redis_client, settings)
+
+    assert first == {"status": "queued"}
+    assert second == {"status": "skipped", "reason": "locked"}
+    mock_task.delay.assert_called_once()

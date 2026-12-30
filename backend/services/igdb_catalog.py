@@ -471,6 +471,75 @@ async def ingest_catalog(db: Session, limit: Optional[int] = None) -> int:
     return total
 
 
+MASTER_DB_PROGRESS_KEY = "master_db_progress"
+MASTER_DB_LAST_BATCH_KEY = "master_db_last_batch"
+MASTER_DB_CANCELLED_KEY = "master_db_cancelled"
+MASTER_DB_AUTO_RESUME_LOCK_KEY = "master_db_auto_resume_lock"
+MASTER_DB_COMPLETE_THRESHOLD = 5000
+MASTER_DB_PROGRESS_TTL = 7200  # 2 hours (refreshed per batch; expires if worker crashes)
+MASTER_DB_LAST_BATCH_TTL = 7 * 86400  # 7 days
+MASTER_DB_COMPLETE_TTL = 30 * 86400  # 30 days
+MASTER_DB_HELD_BACK_TTL = 86400  # 24 hours
+MASTER_DB_CANCELLED_TTL = 86400  # 24 hours
+
+
+def _decode_redis_str(raw) -> str:
+    if raw is None:
+        return ""
+    return raw.decode() if isinstance(raw, (bytes, bytearray)) else str(raw)
+
+
+def _is_in_progress_value(progress_str: str) -> bool:
+    parts = progress_str.split(":")
+    if len(parts) != 3:
+        return False
+    try:
+        int(parts[0])
+        int(parts[1])
+        int(parts[2])
+        return True
+    except ValueError:
+        return False
+
+
+def should_auto_resume_master_db(db: Session, redis_client, settings) -> tuple[bool, str]:
+    """Return (True, "ok") only when resuming Master DB ingestion is safe."""
+    from services import call_policy
+
+    if not settings.igdb_client_id or not settings.igdb_client_secret:
+        return False, "igdb_unconfigured"
+    if redis_client is None:
+        return False, "redis_unavailable"
+
+    progress_str = _decode_redis_str(redis_client.get(MASTER_DB_PROGRESS_KEY))
+    if progress_str == "complete":
+        return False, "already_complete"
+    if _is_in_progress_value(progress_str):
+        return False, "already_running"
+    if redis_client.get(MASTER_DB_CANCELLED_KEY):
+        return False, "cancelled"
+
+    has_last_batch = bool(redis_client.get(MASTER_DB_LAST_BATCH_KEY))
+    needs_retry = progress_str in ("held_back", "failed")
+    total_games = db.query(Game).count()
+    if not (has_last_batch or needs_retry or total_games < MASTER_DB_COMPLETE_THRESHOLD):
+        return False, "threshold_met"
+
+    if call_policy.paused_until(settings.redis_url, "igdb") is not None:
+        return False, "igdb_paused"
+    if call_policy.breaker_until(settings.redis_url, "igdb") is not None:
+        return False, "igdb_breaker_open"
+
+    day_cap = call_policy.limits_for("igdb").day_cap
+    today = call_policy.calls_today(settings.redis_url, "igdb")
+    if today is None:
+        return False, "igdb_usage_unknown"
+    if today >= int(call_policy.SLOWED_SHARE * day_cap):
+        return False, "igdb_budget_high"
+
+    return True, "ok"
+
+
 async def ingest_master_database(db: Session, redis_client) -> int:
     """
     Ingest master game database from IGDB with quality filters.
@@ -484,9 +553,10 @@ async def ingest_master_database(db: Session, redis_client) -> int:
     
     Note: IGDB returns ~5,500 games matching these filters (tested up to offset 10,000)
     
-    Progress tracking in Redis:
-    - master_db_progress: "batch:total:count" or "complete" or "idle" or "failed"
+    Progress tracking in Redis (DB 0, shared with the API):
+    - master_db_progress: "batch:total:count" or "complete" or "idle" or "failed" or "held_back"
     - master_db_last_batch: last completed batch number
+    - master_db_cancelled: set when the user explicitly cancels
     
     Resumable: checks Redis for last completed batch and continues from there.
     """
@@ -495,19 +565,19 @@ async def ingest_master_database(db: Session, redis_client) -> int:
     TOTAL_BATCHES = TOTAL_GAMES // BATCH_SIZE  # 20 batches
     
     # Check for existing progress
-    progress_raw = redis_client.get("master_db_progress")
-    last_batch_raw = redis_client.get("master_db_last_batch")
+    progress_raw = redis_client.get(MASTER_DB_PROGRESS_KEY)
+    last_batch_raw = redis_client.get(MASTER_DB_LAST_BATCH_KEY)
     
     start_batch = 0
     total_ingested = 0
     
-    if progress_raw and progress_raw.decode() == "complete":
+    if _decode_redis_str(progress_raw) == "complete":
         logger.info("Master database ingestion already complete")
         return 0
     
     if last_batch_raw:
         try:
-            start_batch = int(last_batch_raw.decode()) + 1
+            start_batch = int(_decode_redis_str(last_batch_raw)) + 1
             logger.info("Resuming master database ingestion from batch %d", start_batch)
         except (ValueError, AttributeError):
             start_batch = 0
@@ -518,12 +588,17 @@ async def ingest_master_database(db: Session, redis_client) -> int:
     
     # Process batches
     for batch_num in range(start_batch, TOTAL_BATCHES):
+        if redis_client.get(MASTER_DB_CANCELLED_KEY):
+            redis_client.setex(MASTER_DB_PROGRESS_KEY, MASTER_DB_PROGRESS_TTL, "idle")
+            logger.info("Master database ingestion cancelled before batch %d", batch_num + 1)
+            return total_ingested
+
         offset = batch_num * BATCH_SIZE
         
         # Update progress: current_batch:total_batches:games_ingested
         redis_client.setex(
-            "master_db_progress",
-            7200,  # 2 hours expiry
+            MASTER_DB_PROGRESS_KEY,
+            MASTER_DB_PROGRESS_TTL,
             f"{batch_num}:{TOTAL_BATCHES}:{total_ingested}"
         )
         
@@ -553,7 +628,7 @@ async def ingest_master_database(db: Session, redis_client) -> int:
                 logger.warning("Master DB upsert failed for igdb_id %s: %s", igdb_game.get("id"), e)
         
         # Mark batch complete
-        redis_client.setex("master_db_last_batch", 7200, str(batch_num))
+        redis_client.setex(MASTER_DB_LAST_BATCH_KEY, MASTER_DB_LAST_BATCH_TTL, str(batch_num))
         
         logger.info(
             "Master DB batch %d/%d complete: %d games added (total: %d)",
@@ -561,8 +636,9 @@ async def ingest_master_database(db: Session, redis_client) -> int:
         )
 
     # Mark complete
-    redis_client.setex("master_db_progress", 86400, "complete")  # 24 hours
-    redis_client.delete("master_db_last_batch")
+    redis_client.setex(MASTER_DB_PROGRESS_KEY, MASTER_DB_COMPLETE_TTL, "complete")
+    redis_client.delete(MASTER_DB_LAST_BATCH_KEY)
+    redis_client.delete(MASTER_DB_CANCELLED_KEY)
     
     logger.info("Master database ingestion complete: %d games ingested", total_ingested)
     return total_ingested

@@ -141,6 +141,12 @@ celery_app.conf.beat_schedule = {
         "task": "tasks.sync_tasks.ingest_upcoming_releases_task",
         "schedule": crontab(hour=4, minute=40),
     },
+    # Resumes incomplete or rate-limit-paused Master Game Database runs safely
+    # while IGDB call-policy headroom is healthy (specs/master-game-database.md).
+    "auto-resume-master-database": {
+        "task": "tasks.sync_tasks.auto_resume_master_database_task",
+        "schedule": crontab(minute="10,40"),
+    },
     "retrain-models-weekly": {
         "task": "tasks.sync_tasks.retrain_models_task",
         "schedule": crontab(hour=3, minute=0, day_of_week=0),

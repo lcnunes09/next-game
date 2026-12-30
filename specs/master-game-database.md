@@ -189,3 +189,5 @@ limit 500; offset {batch * 500};
 **2026-03-14**: Updated target from 15,000 to ~5,500 games based on actual IGDB availability. Filters: rating≥60, rating_count≥10, cover!=null, themes!=(42). IGDB category field not populated, removed from query. Actual available games: ~5,500 (tested up to offset 10,000).
 
 **2026-03-14**: Spec marked as `done` — both phases implemented and shipped. Backend task with Redis progress tracking, frontend UI with progress bar and resume capability, all integrated into Settings page.
+
+**2026-12-29**: Fixed Redis logical DB mismatch (aligned `ingest_master_database_task` with the API on Redis DB 0 via `safe_redis_from_url(settings.redis_url)`), added explicit `"idle"` and `"held_back"` status handling, added `master_db_cancelled` flag so manual Cancel pauses auto-resume without losing `master_db_last_batch`, extended TTLs (`7d` for `master_db_last_batch`, `30d` for `"complete"`), and added rate-limit-safe background auto-resume via Celery Beat (`auto-resume-master-database` every 30 min at `:10` and `:40`, gated on IGDB credentials, non-cancelled state, and `call_policy` usage below `SLOWED_SHARE` 80% daily cap).
