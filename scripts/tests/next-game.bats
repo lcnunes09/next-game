@@ -2456,12 +2456,41 @@ assert_signin_help() {
 
 @test "other commands still only advise, they do not sign in" {
   use_fake_op; write_template; secrets_on
-  make_repo main
   : > "$NG_TEST_DIR/op-fails"
-  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" rebuild
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" up
   [ "$status" -ne 0 ]
   assert_signin_help
   run ! grep -qx "signin" "$NG_TEST_DIR/op-calls"
+}
+
+@test "rebuild signs in to 1Password when expired and interactive" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  grep -qx "signin" "$NG_TEST_DIR/op-calls"
+  grep -q "^compose up -d --build" "$NG_TEST_CALLS"
+}
+
+@test "rebuild frontend signs in to 1Password when expired and interactive" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" rebuild frontend
+  [ "$status" -eq 0 ]
+  grep -qx "signin" "$NG_TEST_DIR/op-calls"
+  grep -qx "compose up -d --build --no-deps frontend" "$NG_TEST_CALLS"
+}
+
+@test "rebuild backend signs in to 1Password when expired and interactive" {
+  use_fake_op; write_template; secrets_on
+  make_repo main
+  : > "$NG_TEST_DIR/op-fails"
+  NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" rebuild backend
+  [ "$status" -eq 0 ]
+  grep -qx "signin" "$NG_TEST_DIR/op-calls"
+  grep -qx "compose up -d --build backend celery celery-sync celery-beat" "$NG_TEST_CALLS"
 }
 
 @test "rebuild with 1Password signed out stops first and changes nothing" {
