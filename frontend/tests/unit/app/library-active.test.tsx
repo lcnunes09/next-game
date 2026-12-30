@@ -137,7 +137,7 @@ describe("LibraryPage — Actively Playing and undated Playing triage", () => {
 
   it("shows the Actively Playing shelf and filters by active flag across statuses", async () => {
     vi.mocked(getLibrary).mockResolvedValue([
-      makeGame(1, "Replayed Classic", { status: "played", active: true }),
+      makeGame(1, "Replayed Classic", { status: "played", active: true, game: { ...makeGame(1, "Replayed Classic").game, genres: ["RPG"] } }),
       makeGame(2, "Stale Playing", { status: "playing", active: false }),
       makeGame(3, "Undated PSN Title", {
         status: "playing",
@@ -152,6 +152,8 @@ describe("LibraryPage — Actively Playing and undated Playing triage", () => {
     const shelf = await screen.findByRole("region", { name: "Actively Playing" })
     expect(within(shelf).getByRole("heading", { name: "Replayed Classic" })).toBeInTheDocument()
     expect(within(shelf).queryByRole("heading", { name: "Stale Playing" })).not.toBeInTheDocument()
+    expect(within(shelf).queryByText("Playing")).not.toBeInTheDocument()
+    expect(within(shelf).queryByText("RPG")).not.toBeInTheDocument()
 
     // Actively Playing tab includes the replayed `played` game.
     await userEvent.click(screen.getByRole("button", { name: /Actively Playing/i }))
