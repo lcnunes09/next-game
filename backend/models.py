@@ -44,6 +44,8 @@ class User(Base):
     chat_learning = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     # IANA zone the wrap-up cuts play days in; stored times are UTC (services/time_zone.py).
     time_zone = Column(String(64), nullable=False, default="UTC", server_default=text("'UTC'"))
+    # Days to keep merge_history snapshots (0 = never prune).
+    merge_history_retention_days = Column(Integer, nullable=False, default=90, server_default="90")
     # Sync state lives on PlatformAccount — see services/sync_state.py. It is
     # per-account by necessity: one platform failing must not mark another stale.
 
@@ -1185,3 +1187,29 @@ class PlatformFetchLog(Base):
     service = Column(String(20), nullable=False)
     item_key = Column(String(64), nullable=False)
     fetched_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class MergeHistory(Base):
+    """
+    Restorable snapshot of a game merge (see specs/merge-safety-and-undo.md Phase 3).
+    winner_game_id and loser_game_id are plain integers so history survives
+    deletion or subsequent merges of either Game row.
+    """
+    __tablename__ = "merge_history"
+    __table_args__ = (
+        Index("ix_merge_history_user_id", "user_id"),
+        Index("ix_merge_history_created_at", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    winner_game_id = Column(Integer, nullable=False)
+    loser_game_id = Column(Integer, nullable=False)
+    winner_name = Column(String(200), nullable=False)
+    loser_name = Column(String(200), nullable=False)
+    merge_source = Column(String(20), nullable=False, default="manual", server_default="manual")
+    snapshot_json = Column(json_column(), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    undone_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User")
