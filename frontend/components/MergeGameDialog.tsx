@@ -8,14 +8,14 @@ import { Button } from "@/components/ui/button"
 import { ApiError, mergeLibraryGames } from "@/lib/api"
 import { formatPlaytime } from "@/lib/utils"
 import { platformConfig, platformsOf } from "@/lib/platforms"
-import type { UserGame } from "@/types"
+import type { LibraryMergeResponse, UserGame } from "@/types"
 
 interface MergeGameDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentGame: UserGame
   libraryGames: UserGame[]
-  onMerged: (survivor: UserGame) => void
+  onMerged: (survivor: LibraryMergeResponse, loserName?: string) => void
 }
 
 interface ParsedConflict {
@@ -144,7 +144,7 @@ export function MergeGameDialog({
         allow_same_platform_conflict: allowConflict,
       })
       toast.success(`Merged "${loser.game.name}" into "${survivor.game.name}"`)
-      onMerged(survivor)
+      onMerged(survivor, loser.game.name)
       resetAndClose(false)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {

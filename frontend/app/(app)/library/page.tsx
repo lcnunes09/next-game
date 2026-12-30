@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo, useCallback, useId } from "react"
 import dynamic from "next/dynamic"
 import { useWindowVirtualizer } from "@tanstack/react-virtual"
 import { toast } from "sonner"
-import { RefreshCw, Loader2, AlertCircle, AlertTriangle, Gamepad2, RotateCcw, Zap } from "lucide-react"
+import { RefreshCw, Loader2, AlertCircle, AlertTriangle, Gamepad2, RotateCcw, Zap, X } from "lucide-react"
 import { FilterBar, type FilterState } from "@/components/FilterBar"
 import { GameCard } from "@/components/GameCard"
 import { ActiveGameCard } from "@/components/ActiveGameCard"
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats } from "@/types"
 import {
-  getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, ApiError,
+  getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, undoLibraryMerge, ApiError,
   getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount, type SyncSource,
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
@@ -142,6 +142,12 @@ export default function LibraryPage() {
   const [recalculating, setRecalculating] = useState(false)
   const [selectedGame, setSelectedGame] = useState<UserGame | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
+  const [recentMerge, setRecentMerge] = useState<{
+    mergeId: number
+    loserName: string
+    winnerName: string
+  } | null>(null)
+  const [undoingMerge, setUndoingMerge] = useState(false)
   // One-way flag: GameDetailModal (a code-split, ~1195-line chunk) is only
   // mounted once the user actually opens a card, deferring the chunk fetch
   // — but never unmounted again afterward, so a later close still gets
@@ -792,6 +798,60 @@ export default function LibraryPage() {
             </div>
           </>
         )}
+      {recentMerge && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-purple-500/30 bg-purple-500/10 px-4 py-3 text-sm text-text-primary"
+        >
+          <span>
+            Merged <strong>{recentMerge.loserName}</strong> into{" "}
+            <strong>{recentMerge.winnerName}</strong>.
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={undoingMerge}
+              onClick={async () => {
+                setUndoingMerge(true)
+                try {
+                  const res = await undoLibraryMerge(recentMerge.mergeId)
+                  setSelectedGame(res.winner)
+                  setRecentMerge(null)
+                  void loadLibrary({ silent: true })
+                  toast.success(
+                    `Undid merge: restored "${res.restored.game.name}" and "${res.winner.game.name}"`
+                  )
+                } catch (err) {
+                  toast.error(
+                    err instanceof ApiError && err.status === 409
+                      ? "Could not undo this merge because of a conflict with current library data."
+                      : "Failed to undo merge"
+                  )
+                } finally {
+                  setUndoingMerge(false)
+                }
+              }}
+            >
+              {undoingMerge ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+              )}
+              Undo
+            </Button>
+            <button
+              type="button"
+              aria-label="Dismiss merge notice"
+              onClick={() => setRecentMerge(null)}
+              className="rounded p-1 text-text-muted hover:text-text-primary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {hasOpenedModal && (
         <GameDetailModal
           userGame={selectedGame}
@@ -799,8 +859,15 @@ export default function LibraryPage() {
           onOpenChange={setModalOpen}
           onUpdate={handleGameUpdate}
           libraryGames={allGames}
-          onMerge={(survivor) => {
+          onMerge={(survivor, loserName) => {
             setSelectedGame(survivor)
+            if (typeof survivor.merge_id === "number") {
+              setRecentMerge({
+                mergeId: survivor.merge_id,
+                loserName: loserName ?? "duplicate entry",
+                winnerName: survivor.game.name,
+              })
+            }
             void loadLibrary({ silent: true })
           }}
         />
