@@ -676,6 +676,52 @@ hide_system_tools() {
   [[ "$output" != *"WARNING"* ]]
 }
 
+@test "status stays quiet when only unrelated folders changed after a clean build" {
+  make_repo feature
+  mkdir -p "$NG_REPO/backend" "$NG_REPO/frontend"
+  echo "v1" > "$NG_REPO/backend/app.py"
+  echo "v1" > "$NG_REPO/frontend/app.tsx"
+  git -C "$NG_REPO" add -A
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q -m "feat: seed app"
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+  echo "docs update" > "$NG_REPO/README.md"
+  git -C "$NG_REPO" add README.md
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q -m "docs: update readme"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"WARNING"* ]]
+  [[ "$output" == *"matches the checked-out code"* ]]
+}
+
+@test "status suggests targeted rebuild when only one service folder changed" {
+  make_repo feature
+  mkdir -p "$NG_REPO/backend" "$NG_REPO/frontend"
+  echo "v1" > "$NG_REPO/backend/app.py"
+  echo "v1" > "$NG_REPO/frontend/app.tsx"
+  git -C "$NG_REPO" add -A
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q -m "feat: seed app"
+  run "$SCRIPTS/next-game" rebuild
+  [ "$status" -eq 0 ]
+
+  echo "v2" > "$NG_REPO/backend/app.py"
+  git -C "$NG_REPO" add backend/app.py
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q -m "fix(backend): bump"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARNING"* ]]
+  [[ "$output" == *"Run: next-game rebuild backend"* ]]
+
+  run "$SCRIPTS/next-game" rebuild
+  echo "v2" > "$NG_REPO/frontend/app.tsx"
+  git -C "$NG_REPO" add frontend/app.tsx
+  git -C "$NG_REPO" -c user.name=t -c user.email=t@t commit -q -m "fix(frontend): bump"
+  run "$SCRIPTS/next-game" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARNING"* ]]
+  [[ "$output" == *"Run: next-game rebuild frontend"* ]]
+}
+
 @test "status says the daily backup is off when it was never scheduled" {
   run "$SCRIPTS/next-game" status
   [ "$status" -eq 0 ]
