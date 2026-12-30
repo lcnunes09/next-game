@@ -191,14 +191,14 @@ op_sign_in_here() {
 
 # The start of every command that creates the app's containers. Runs before the
 # backup, the git pull and any Docker call, so a missing sign-in never leaves a
-# half-finished update. Does nothing when the secrets come from the .env file.
-# With "signin" as the second argument (update), a signed-out 1Password is
-# signed in here first when a person is there to answer; otherwise, or if that
-# fails, the command stops with the steps to do it by hand.
+# half-finished change. Does nothing when the secrets come from the .env file.
+# When a person is at an interactive terminal and the 1Password session has
+# expired, tries `op signin` here first; otherwise, or if that fails, stops with
+# the steps to do it by hand.
 preflight_secrets() {
   secrets_from_1password || return 0
   require_op
-  if [[ "${2:-}" == signin ]] && ! op_signed_in && can_prompt; then
+  if ! op_signed_in && can_prompt; then
     op_sign_in_here || true
   fi
   require_op_signed_in "${1:-the same command again}"
@@ -208,8 +208,7 @@ preflight_secrets() {
 # as it is otherwise. op run masks secret values in the command's output.
 with_secrets() {
   if secrets_from_1password; then
-    require_op
-    require_op_signed_in
+    preflight_secrets
     op run --env-file="$ENV_TEMPLATE" -- "$@"
   else
     "$@"

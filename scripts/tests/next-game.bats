@@ -2454,10 +2454,19 @@ assert_signin_help() {
   [[ "$output" == *"1Password CLI"* ]]
 }
 
-@test "other commands still only advise, they do not sign in" {
+@test "up signs in to 1Password when expired and interactive" {
   use_fake_op; write_template; secrets_on
   : > "$NG_TEST_DIR/op-fails"
   NG_ASSUME_INTERACTIVE=1 run "$SCRIPTS/next-game" up
+  [ "$status" -eq 0 ]
+  grep -qx "signin" "$NG_TEST_DIR/op-calls"
+  grep -qx "compose up -d" "$NG_TEST_CALLS"
+}
+
+@test "non-interactive commands only advise and do not call op signin" {
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" up
   [ "$status" -ne 0 ]
   assert_signin_help
   run ! grep -qx "signin" "$NG_TEST_DIR/op-calls"
