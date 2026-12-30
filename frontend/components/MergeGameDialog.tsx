@@ -18,6 +18,23 @@ interface MergeGameDialogProps {
   onMerged: (survivor: UserGame) => void
 }
 
+interface ParsedConflict {
+  platformLabel: string | null
+  loserIds: string[]
+  winnerIds: string[]
+  fallbackMessage: string
+}
+
+const CONFLICT_MESSAGE_RE =
+  /owned separately on ([a-z0-9_-]+):\s*\[([^\]]*)\]\s+and\s+\[([^\]]*)\]/i
+
+function parseIdList(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((item) => item.trim().replace(/^['"]|['"]$/g, ""))
+    .filter(Boolean)
+}
+
 function extractConflictMessage(raw: string): string {
   const fallback =
     "Both entries appear to be separate purchases on the same platform. Confirm to merge them anyway."
@@ -35,6 +52,26 @@ function extractConflictMessage(raw: string): string {
     }
   }
   return raw
+}
+
+function parseConflictDetails(raw: string): ParsedConflict {
+  const fallbackMessage = extractConflictMessage(raw)
+  const match = CONFLICT_MESSAGE_RE.exec(fallbackMessage)
+  if (!match) {
+    return { platformLabel: null, loserIds: [], winnerIds: [], fallbackMessage }
+  }
+  const [, platform, rawLoserIds, rawWinnerIds] = match
+  const loserIds = parseIdList(rawLoserIds)
+  const winnerIds = parseIdList(rawWinnerIds)
+  if (loserIds.length === 0 || winnerIds.length === 0) {
+    return { platformLabel: null, loserIds: [], winnerIds: [], fallbackMessage }
+  }
+  return {
+    platformLabel: platformConfig(platform)?.label ?? platform,
+    loserIds,
+    winnerIds,
+    fallbackMessage,
+  }
 }
 
 function summarizeGame(ug: UserGame): string {
@@ -61,7 +98,8 @@ export function MergeGameDialog({
   const [otherGameId, setOtherGameId] = useState<number | null>(null)
   const [keepCurrent, setKeepCurrent] = useState(true)
   const [submitting, setSubmitting] = useState(false)
-  const [conflictMessage, setConflictMessage] = useState<string | null>(null)
+  const [conflict, setConflict] = useState<ParsedConflict | null>(null)
+  const [conflictAcknowledged, setConflictAcknowledged] = useState(false)
 
   const candidates = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -80,12 +118,17 @@ export function MergeGameDialog({
   const winner = keepCurrent ? currentGame : selectedOther
   const loser = keepCurrent ? selectedOther : currentGame
 
+  function clearConflict() {
+    setConflict(null)
+    setConflictAcknowledged(false)
+  }
+
   function resetAndClose(nextOpen: boolean) {
     if (!nextOpen) {
       setQuery("")
       setOtherGameId(null)
       setKeepCurrent(true)
-      setConflictMessage(null)
+      clearConflict()
     }
     onOpenChange(nextOpen)
   }
@@ -104,7 +147,8 @@ export function MergeGameDialog({
       resetAndClose(false)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setConflictMessage(extractConflictMessage(err.message))
+        setConflict(parseConflictDetails(err.message))
+        setConflictAcknowledged(false)
       } else {
         toast.error("Failed to merge games")
       }
@@ -152,7 +196,7 @@ export function MergeGameDialog({
                     type="button"
                     onClick={() => {
                       setOtherGameId(ug.game.id)
-                      setConflictMessage(null)
+                      clearConflict()
                     }}
                     className={`w-full px-3 py-2 text-left transition-colors ${
                       selected
@@ -178,7 +222,7 @@ export function MergeGameDialog({
                   variant="ghost"
                   onClick={() => {
                     setKeepCurrent((v) => !v)
-                    setConflictMessage(null)
+                    clearConflict()
                   }}
                   className="h-7 gap-1 text-xs"
                 >
@@ -201,13 +245,49 @@ export function MergeGameDialog({
             </div>
           )}
 
-          {conflictMessage && (
+          {conflict && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-lg border border-warning-500/30 bg-warning-500/10 p-3 text-xs text-warning-200"
+              className="space-y-2.5 rounded-lg border border-warning-500/30 bg-warning-500/10 p-3 text-xs text-warning-200"
             >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-400" aria-hidden="true" />
-              <span>{conflictMessage}</span>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-400" aria-hidden="true" />
+                {conflict.platformLabel ? (
+                  <div className="space-y-1.5">
+                    <p className="font-medium text-warning-100">
+                      These entries appear to be separate purchases on {conflict.platformLabel}.
+                    </p>
+                    <ul className="space-y-1 text-warning-200/90">
+                      <li>
+                        <span className="font-semibold text-green-300">Keep ({winner?.game.name}):</span>{" "}
+                        <span className="font-mono">{conflict.winnerIds.join(", ")}</span>
+                      </li>
+                      <li>
+                        <span className="font-semibold text-warning-300">Merge into it ({loser?.game.name}):</span>{" "}
+                        <span className="font-mono">{conflict.loserIds.join(", ")}</span>
+                      </li>
+                    </ul>
+                  </div>
+                ) : (
+                  <span>{conflict.fallbackMessage}</span>
+                )}
+              </div>
+              <label
+                htmlFor="merge-conflict-ack"
+                className="flex cursor-pointer items-start gap-2 rounded border border-warning-500/20 bg-warning-500/5 px-2.5 py-2 text-warning-100"
+              >
+                <input
+                  id="merge-conflict-ack"
+                  type="checkbox"
+                  checked={conflictAcknowledged}
+                  onChange={(e) => setConflictAcknowledged(e.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-warning-400"
+                />
+                <span>
+                  I understand these are separate entries on{" "}
+                  {conflict.platformLabel ?? "this platform"} and merging deletes one.
+                </span>
+              </label>
             </div>
           )}
 
@@ -215,11 +295,11 @@ export function MergeGameDialog({
             <Button type="button" variant="outline" size="sm" onClick={() => resetAndClose(false)}>
               Cancel
             </Button>
-            {conflictMessage ? (
+            {conflict ? (
               <Button
                 type="button"
                 size="sm"
-                disabled={submitting || !winner || !loser}
+                disabled={!conflictAcknowledged || submitting || !winner || !loser}
                 onClick={() => handleConfirmMerge(true)}
                 className="gap-1.5"
               >

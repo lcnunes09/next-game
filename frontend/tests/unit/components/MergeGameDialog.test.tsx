@@ -70,6 +70,7 @@ describe("MergeGameDialog", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(mergeLibraryGames).mockReset()
   })
 
   it("filters candidates, swaps keep/merge direction, and submits the merge", async () => {
@@ -106,14 +107,14 @@ describe("MergeGameDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it("shows conflict alert on 409 and retries with allow_same_platform_conflict=true", async () => {
+  it("parses 409 conflict details, requires acknowledgement checkbox, and retries with allow_same_platform_conflict=true", async () => {
     const user = userEvent.setup()
     const onMerged = vi.fn()
     vi.mocked(mergeLibraryGames)
       .mockRejectedValueOnce(
         new ApiError(
           409,
-          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4). Confirm if you want to merge them anyway."}}'
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA19500_00\'] and [\'NPWR20850_00\']). Confirm if you want to merge them anyway."}}'
         )
       )
       .mockResolvedValueOnce(current)
@@ -132,12 +133,23 @@ describe("MergeGameDialog", () => {
     await user.click(screen.getByRole("button", { name: "Merge games" }))
 
     const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent(
-      "These entries appear to be separate purchases (owned separately on ps4). Confirm if you want to merge them anyway."
-    )
+    expect(alert).toHaveTextContent("PS4")
+    expect(alert).toHaveTextContent("CUSA19500_00")
+    expect(alert).toHaveTextContent("NPWR20850_00")
     expect(alert).not.toHaveTextContent('{"detail"')
 
-    await user.click(screen.getByRole("button", { name: "Merge anyway" }))
+    const mergeAnyway = screen.getByRole("button", { name: "Merge anyway" })
+    expect(mergeAnyway).toBeDisabled()
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: /understand these are separate entries on PS4/i,
+    })
+    expect(checkbox).not.toBeChecked()
+
+    await user.click(checkbox)
+    expect(mergeAnyway).toBeEnabled()
+
+    await user.click(mergeAnyway)
 
     await waitFor(() => {
       expect(mergeLibraryGames).toHaveBeenLastCalledWith({
@@ -147,5 +159,172 @@ describe("MergeGameDialog", () => {
       })
     })
     expect(onMerged).toHaveBeenCalledWith(current)
+  })
+
+  it("falls back to raw detail message when 409 message cannot be parsed", async () => {
+    const user = userEvent.setup()
+    vi.mocked(mergeLibraryGames).mockRejectedValueOnce(
+      new ApiError(
+        409,
+        'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries conflict in an unexpected format."}}'
+      )
+    )
+
+    render(
+      <MergeGameDialog
+        open
+        onOpenChange={vi.fn()}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("These entries conflict in an unexpected format.")
+    expect(alert).not.toHaveTextContent('{"detail"')
+    expect(screen.getByRole("button", { name: "Merge anyway" })).toBeDisabled()
+  })
+
+  it("resets conflict warning and acknowledgement checkbox when swapping keep/merge", async () => {
+    const user = userEvent.setup()
+    vi.mocked(mergeLibraryGames)
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on steam: [\'100\'] and [\'200\']). Confirm if you want to merge them anyway."}}'
+        )
+      )
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on steam: [\'200\'] and [\'100\']). Confirm if you want to merge them anyway."}}'
+        )
+      )
+
+    render(
+      <MergeGameDialog
+        open
+        onOpenChange={vi.fn()}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+    await user.click(await screen.findByRole("checkbox", { name: /Steam/i }))
+    expect(screen.getByRole("button", { name: "Merge anyway" })).toBeEnabled()
+
+    await user.click(screen.getByRole("button", { name: /swap keep \/ merge/i }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+    expect(await screen.findByRole("checkbox", { name: /Steam/i })).not.toBeChecked()
+    expect(screen.getByRole("button", { name: "Merge anyway" })).toBeDisabled()
+  })
+
+  it("resets conflict warning and acknowledgement checkbox when selecting a different candidate", async () => {
+    const user = userEvent.setup()
+    vi.mocked(mergeLibraryGames)
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA1\'] and [\'CUSA2\']). Confirm if you want to merge them anyway."}}'
+        )
+      )
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA3\'] and [\'CUSA2\']). Confirm if you want to merge them anyway."}}'
+        )
+      )
+
+    render(
+      <MergeGameDialog
+        open
+        onOpenChange={vi.fn()}
+        currentGame={current}
+        libraryGames={[current, dup, unrelated]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+    await user.click(await screen.findByRole("checkbox", { name: /PS4/i }))
+
+    await user.click(screen.getByRole("button", { name: /Hades/i }))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+    expect(await screen.findByRole("checkbox", { name: /PS4/i })).not.toBeChecked()
+    expect(screen.getByRole("button", { name: "Merge anyway" })).toBeDisabled()
+  })
+
+  it("resets conflict warning and acknowledgement checkbox when closing and reopening the dialog", async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    vi.mocked(mergeLibraryGames)
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA1\'] and [\'CUSA2\']). Confirm if you want to merge them anyway."}}'
+        )
+      )
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          'API error 409: {"detail":{"code":"same_platform_conflict","message":"These entries appear to be separate purchases (owned separately on ps4: [\'CUSA1\'] and [\'CUSA2\']). Confirm if you want to merge them anyway."}}'
+        )
+      )
+
+    const { rerender } = render(
+      <MergeGameDialog
+        open
+        onOpenChange={onOpenChange}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+    await user.click(await screen.findByRole("checkbox", { name: /PS4/i }))
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    rerender(
+      <MergeGameDialog
+        open={false}
+        onOpenChange={onOpenChange}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+    rerender(
+      <MergeGameDialog
+        open
+        onOpenChange={onOpenChange}
+        currentGame={current}
+        libraryGames={[current, dup]}
+        onMerged={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /Legendary Edition: Mass Effect/i }))
+    await user.click(screen.getByRole("button", { name: "Merge games" }))
+    expect(await screen.findByRole("checkbox", { name: /PS4/i })).not.toBeChecked()
+    expect(screen.getByRole("button", { name: "Merge anyway" })).toBeDisabled()
   })
 })
