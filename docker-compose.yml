@@ -176,7 +176,8 @@ services:
   # app holds only this small web process. Never run more than one uvicorn
   # worker here: each would start its own model process.
   embedder:
-    build: *backend-build
+    image: next-game-backend:local
+    pull_policy: never
     command: uvicorn services.embedder_service:app --host 0.0.0.0 --port 8100
     restart: unless-stopped
     environment:
@@ -201,6 +202,7 @@ services:
           memory: 1G
 
   backend:
+    image: next-game-backend:local
     build: *backend-build
     restart: unless-stopped
     ports:
@@ -236,7 +238,8 @@ services:
         condition: service_started
 
   celery:
-    build: *backend-build
+    image: next-game-backend:local
+    pull_policy: never
     # Consumes the default "celery" queue only — everything except the four
     # interactive tasks tasks/celery_app.py routes onto "sync" below (a
     # scheduled catalog ingest or weekly retrain can occupy both slots here
@@ -271,7 +274,8 @@ services:
   # free: one small worker is enough, since this queue's own tasks are
   # single-account operations, not catalog-wide batch work.
   celery-sync:
-    build: *backend-build
+    image: next-game-backend:local
+    pull_policy: never
     command: celery -A tasks.celery_app worker -Q sync --loglevel=info --concurrency=1 --max-tasks-per-child=50
     restart: unless-stopped
     environment:
@@ -297,7 +301,8 @@ services:
         condition: service_started
 
   celery-beat:
-    build: *backend-build
+    image: next-game-backend:local
+    pull_policy: never
     command: celery -A tasks.celery_app beat --loglevel=info
     restart: unless-stopped
     environment:
