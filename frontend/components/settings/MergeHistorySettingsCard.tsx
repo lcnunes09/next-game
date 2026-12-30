@@ -81,7 +81,7 @@ export function MergeHistorySettingsCard({ profile, onSaved }: MergeHistorySetti
     setLoadingMerges(true)
     try {
       const rows = await getRecentMerges({ includeUndone: true, limit: 20 })
-      setMerges(rows)
+      setMerges(Array.isArray(rows) ? rows : [])
     } catch {
       setMerges([])
     } finally {
@@ -204,7 +204,7 @@ export function MergeHistorySettingsCard({ profile, onSaved }: MergeHistorySetti
                   <span className="font-medium">{entry.winner_name}</span>
                 </p>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
-                  <span>{formatLocalDate(entry.created_at)}</span>
+                  {entry.created_at && <span>{formatLocalDate(entry.created_at)}</span>}
                   <Badge variant="outline" className="text-2xs capitalize">
                     {entry.merge_source}
                   </Badge>
