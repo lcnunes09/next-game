@@ -518,6 +518,87 @@ hide_system_tools() {
   [[ "$output" == *"with uncommitted changes"* ]]
 }
 
+@test "rebuild frontend rebuilds only frontend with --no-deps and skips DB backup and health wait" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild frontend
+  [ "$status" -eq 0 ]
+  local out="$output"
+  [[ "$out" == *"Rebuilding feature at $(head_sha): frontend"* ]]
+  [[ "$out" == *"Ready: http://localhost:3000"* ]]
+  grep -qx "compose up -d --build --no-deps frontend" "$NG_TEST_CALLS"
+  run ! grep -q "pg_dump" "$NG_TEST_CALLS"
+  run ! grep -q "compose ps --format {{.Health}} backend" "$NG_TEST_CALLS"
+  run ! grep -q "services.token_cli" "$NG_TEST_CALLS"
+  [ -z "$(backups)" ]
+  IFS='|' read -r sha branch _ _ _ < <(stamp)
+  [ "$sha" = "$(git -C "$NG_REPO" rev-parse HEAD)" ]
+  [ "$branch" = "feature" ]
+}
+
+@test "rebuild frontend with 1Password uses op run and stops before Docker when signed out" {
+  use_fake_op; write_template; secrets_on
+  make_repo feature
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" rebuild frontend
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  [[ "$output" == *"next-game rebuild frontend"* ]]
+  run ! grep -q "^compose up" "$NG_TEST_CALLS"
+  rm "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" rebuild frontend
+  [ "$status" -eq 0 ]
+  op_calls | grep -qF "run --env-file=$NG_REPO/.env.tpl -- "
+  grep -qx "compose up -d --build --no-deps frontend" "$NG_TEST_CALLS"
+}
+
+@test "rebuild backend backs up and rebuilds backend workers without frontend" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild backend
+  [ "$status" -eq 0 ]
+  local out="$output"
+  [[ "$out" == *"Rebuilding feature at $(head_sha): backend celery celery-sync celery-beat"* ]]
+  [[ "$out" == *"Ready:"* ]]
+  [[ "$(backups)" == *pre-rebuild.dump ]]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose up -d --build backend celery celery-sync celery-beat')" ]
+  grep -qx "compose up -d --build backend celery celery-sync celery-beat" "$NG_TEST_CALLS"
+  run ! grep -qE "compose up -d --build .*frontend" "$NG_TEST_CALLS"
+}
+
+@test "rebuild backend stops before building when backup fails or 1Password is signed out" {
+  make_repo feature
+  touch "$NG_TEST_DIR/dump-fails"
+  run "$SCRIPTS/next-game" rebuild backend
+  [ "$status" -eq 1 ]
+  run ! grep -q "compose up -d --build" "$NG_TEST_CALLS"
+  rm "$NG_TEST_DIR/dump-fails"
+  use_fake_op; write_template; secrets_on
+  : > "$NG_TEST_DIR/op-fails"
+  run "$SCRIPTS/next-game" rebuild backend
+  [ "$status" -ne 0 ]
+  assert_signin_help
+  run ! grep -q "compose up -d --build" "$NG_TEST_CALLS"
+}
+
+@test "rebuild all rebuilds every app service after backing up" {
+  make_repo feature
+  run "$SCRIPTS/next-game" rebuild all
+  [ "$status" -eq 0 ]
+  [[ "$(backups)" == *pre-rebuild.dump ]]
+  [ "$(call_line 'compose exec -T postgres pg_dump')" -lt "$(call_line 'compose up -d --build frontend backend celery celery-sync celery-beat')" ]
+  [[ "$output" == *"Ready:"* ]]
+}
+
+@test "rebuild rejects unknown targets and extra arguments without calling Docker" {
+  run "$SCRIPTS/next-game" rebuild nope
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game rebuild [frontend|backend|all]"* ]]
+  run "$SCRIPTS/next-game" rebuild frontend extra
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"usage: next-game rebuild [frontend|backend|all]"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+  [ -z "$(backups)" ]
+}
+
 @test "update on a clean main stamps the commit it pulled" {
   git init -q -b main "$NG_TEST_DIR/origin"
   git -C "$NG_TEST_DIR/origin" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: start"
@@ -1981,10 +2062,12 @@ K2="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="
 }
 
 @test "help lists the token commands with a warning" {
-  [[ "$(help_entry key)" == *"saved:"* && "$(help_entry key)" == *"show --force"* ]]
   [[ "$(help_entry key)" == *"WARNING:"* ]]
   [[ "$(help_entry key)" == *"Example: next-game key"* ]]
   [[ "$(help_entry encrypt-tokens)" == *"Example: next-game encrypt-tokens"* ]]
+  run "$SCRIPTS/next-game" key --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"saved:"* && "$output" == *"show --force"* ]]
 }
 
 @test "the compose file mounts the key file read-only for the backend and workers" {
@@ -2488,7 +2571,8 @@ assert_signin_help() {
 }
 
 @test "help shows the sign-in check with an example" {
-  run "$SCRIPTS/next-game" help
+  run "$SCRIPTS/next-game" secrets --help
+  [ "$status" -eq 0 ]
   [[ "$output" == *"not signed in"* ]]
   [[ "$output" == *"eval "* ]]
 }
@@ -2829,7 +2913,9 @@ FAKE
   [[ "$output" == *"Example: next-game data playtime status"* ]]
   # The help helper prints the example itself; the text must not add it again.
   [[ "$(help_entry 'data playtime' | grep -c 'Example: next-game data playtime status')" == 1 ]]
-  [[ "$(help_entry 'data playtime')" == *"next-game data playtime delete"* ]]
+  run "$SCRIPTS/next-game" data playtime --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"next-game data playtime delete"* ]]
 }
 
 @test "wrap-up-coverage runs the report in the backend" {
@@ -2975,6 +3061,8 @@ FAKE
 @test "chat-data help and usage list candidates" {
   run "$SCRIPTS/next-game" help
   [[ "$output" == *"candidates [folder]"* ]]
+  run "$SCRIPTS/next-game" data chat --help
+  [ "$status" -eq 0 ]
   [[ "$output" == *"next-game data chat candidates"* ]]
   run "$SCRIPTS/next-game" data chat nope
   [[ "$output" == *"candidates [folder]"* ]]
@@ -3473,4 +3561,105 @@ FAKE
   [[ "$data_section" == *"  data achievements"* ]]
   [[ "$data_section" != *"  debug "* ]]
   [[ "$output" == *$'\nTemporary checks'* ]]
+}
+
+# --- Concise help and per-command --help --------------------------------------
+
+@test "short help stays concise with at most 4 lines per command and mentions --help" {
+  run "$SCRIPTS/next-game" help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--help"* ]]
+  local max_lines
+  max_lines="$(awk '
+    /^  [^ ]/ { if (c > m) m = c; c = 1; next }
+    /^      / { if (c > 0) c++; next }
+    { if (c > m) m = c; c = 0 }
+    END { if (c > m) m = c; print m }
+  ' <<< "$output")"
+  [ "$max_lines" -le 4 ] || { echo "command entry exceeded 4 lines: $max_lines"; return 1; }
+}
+
+@test "rebuild --help, -h, and help rebuild print the same full help without calling Docker" {
+  run "$SCRIPTS/next-game" rebuild --help
+  [ "$status" -eq 0 ]
+  local expected="$output"
+  [[ "$output" == *"frontend"* && "$output" == *"backend"* && "$output" == *"all"* ]]
+  [[ "$output" == *"--no-deps"* ]]
+  [[ "$output" == *"Example: next-game rebuild frontend"* ]]
+  [[ "$output" == *"Example: next-game rebuild backend"* ]]
+  [[ "$output" == *"Example: next-game rebuild"* ]]
+  run "$SCRIPTS/next-game" rebuild -h
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+  run "$SCRIPTS/next-game" help rebuild
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+  run "$SCRIPTS/next-game" rebuild frontend --help
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+  [ ! -s "$NG_TEST_CALLS" ]
+  [ -z "$(backups)" ]
+}
+
+@test "group help shows all subcommands in that group without unrelated commands" {
+  run "$SCRIPTS/next-game" backup --help
+  [ "$status" -eq 0 ]
+  local expected="$output"
+  [[ "$output" == *"backup restore"* && "$output" == *"backup wipe"* ]]
+  [[ "$output" != *"  up [--no-llm]"* ]]
+  run "$SCRIPTS/next-game" help backup
+  [ "$status" -eq 0 ] && [ "$output" = "$expected" ]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "subcommand help shows only the matching entry and calls nothing" {
+  run "$SCRIPTS/next-game" backup restore --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup restore <file>"* ]]
+  [[ "$output" != *"backup wipe"* ]]
+
+  run "$SCRIPTS/next-game" data chat --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"data chat status|report"* ]]
+  [[ "$output" != *"data playtime"* ]]
+
+  run "$SCRIPTS/next-game" data chat glossary --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"data chat glossary"* ]]
+  [[ "$output" != *"data chat status|report"* ]]
+
+  run "$SCRIPTS/next-game" debug switch-history --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"debug switch-history"* ]]
+  [[ "$output" != *"debug xbox-mythic"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "old alias with --help prints the move notice on stderr and full help on stdout" {
+  run --separate-stderr "$SCRIPTS/next-game" restore --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup restore <file>"* ]]
+  [[ "$stderr" == *"now: next-game backup restore"* ]]
+  [ ! -s "$NG_TEST_CALLS" ]
+}
+
+@test "per-command --help keeps ANSI colors when forced on and omits them otherwise" {
+  NG_COLOR=always run "$SCRIPTS/next-game" backup restore --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${esc}[1;33mBackups"* ]]
+  [[ "$output" == *"${esc}[32mbackup restore"* ]]
+  [[ "$output" == *"${esc}[36mExample: next-game backup restore"* ]]
+  [[ "$output" == *"${esc}[1;31mWARNING:"* ]]
+
+  run "$SCRIPTS/next-game" backup restore --help
+  [[ "$output" != *"$esc"* ]]
+  NO_COLOR=1 NG_COLOR=always run "$SCRIPTS/next-game" backup restore --help
+  [[ "$output" != *"$esc"* ]]
+  TERM=dumb NG_COLOR=always run "$SCRIPTS/next-game" backup restore --help
+  [[ "$output" != *"$esc"* ]]
+}
+
+@test "unknown command help exits 2 without calling Docker" {
+  run "$SCRIPTS/next-game" help nonexistent
+  [ "$status" -eq 2 ]
+  run "$SCRIPTS/next-game" nonexistent --help
+  [ "$status" -eq 2 ]
+  [ ! -s "$NG_TEST_CALLS" ]
 }

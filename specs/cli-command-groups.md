@@ -1,8 +1,8 @@
 # Spec: next-game command groups
 
-> **Status**: `in-progress`: debug group, backup group, data group, the merged achievements command and the Settings chat learning switch built
+> **Status**: `in-progress`: debug group, backup group, data group, merged achievements command, Settings chat learning switch, targeted rebuilds and two-tier colored help
 > **Area**: `tooling` (`scripts/next-game`, `docs/commands.md`, Settings page)
-> **Last updated**: 2026-12-25
+> **Last updated**: 2026-12-29
 
 ---
 
@@ -36,6 +36,8 @@ confirmations, backups before destructive steps); the shape is the problem.
       backup before anything is written. *(PR 3, together with the data group)*
 - [x] Settings page: the chat learning switch (`GET`/`PUT /api/llm/chat/learning`, counts only, no delete endpoint).
       *(PR 4: Settings switches)*
+- [x] Targeted rebuilds: `next-game rebuild [frontend|backend|all]` so `rebuild frontend` rebuilds/recreates only the frontend container (`--no-deps`, no DB backup, no backend wait), `rebuild backend` rebuilds only the backend/worker services (leaving `frontend` untouched), and `rebuild` / `rebuild all` rebuilds all app services.
+- [x] Two-tier colored help: `next-game help` (and `-h`/`--help`) prints a compact one-line summary + usage/example per command (preserving ANSI colors and `WARNING:` markers), while `next-game <command> --help` / `next-game help <command>` prints the full detailed description.
 
 PR 1 (this change) is the `debug` group and the old-name mechanism.
 
@@ -55,6 +57,8 @@ PR 1 (this change) is the `debug` group and the old-name mechanism.
 | Where the old-name note goes | stderr | Output a script reads stays the same |
 | How long aliases last | One release: no release has been tagged yet, so the old names are removed in the release after v0.1.0 | Long enough to notice, short enough not to become the new sprawl |
 | Removing a probe | Delete its command, backend module, tests and docs in one change once its question is answered | Dead diagnostics cost review and test time |
+| Targeted `rebuild frontend` | `docker compose up -d --build --no-deps frontend` with no DB backup or backend wait | Prevents Compose from recreating `backend`, `embedder`, and Celery containers via `depends_on` / build-stamp changes |
+| Two-tier colored help | Single-source catalog (`render_help_catalog`) with `short` and `long` modes | Short summaries and full `--help` descriptions live side-by-side per command and never drift |
 
 ### Removing the old names
 Every old name is one line in `old_name_target` in `scripts/next-game`. The
@@ -68,3 +72,9 @@ say the old names are on their way out.
   `docs/platforms.md`.
 - `debug xbox-mythic`: the Mythic Achievements work may extend it. Remove it
   when that work has merged and its answer is recorded.
+
+---
+
+## Change log
+
+- **2026-12-29**: Added targeted `next-game rebuild [frontend|backend|all]` and two-tier colored help (concise `next-game help` overview + detailed `<command> --help` / `help <command>`).
