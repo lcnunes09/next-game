@@ -46,6 +46,8 @@ vi.mock("@/lib/api", () => ({
   removeSource: vi.fn(),
   setSourceCurrent: vi.fn(),
   correctSourcePlatform: vi.fn(),
+  getGamePlatformRefs: vi.fn().mockResolvedValue([]),
+  unlinkPlatformRef: vi.fn(),
   getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
   createReview: vi.fn(),
   updateReview: vi.fn(),
@@ -121,9 +123,10 @@ describe("GameDetailModal", () => {
     // resetAllMocks wipes the module-level default set in vi.mock above —
     // re-establish it so the background-enrichment effect (unrelated to
     // what most tests exercise) resolves quietly instead of throwing.
-    const { apiFetch, getReviewForGame, updateUserGame } = await import("@/lib/api")
+    const { apiFetch, getReviewForGame, updateUserGame, getGamePlatformRefs } = await import("@/lib/api")
     ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({})
     ;(getReviewForGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("404"))
+    ;(getGamePlatformRefs as ReturnType<typeof vi.fn>).mockResolvedValue([])
     // Default resolution so an auto-save incidental to a test that isn't
     // about saving (or the flush-on-unmount effect, at teardown) doesn't
     // throw — tests that care about the payload override this themselves.
@@ -2209,6 +2212,89 @@ describe("GameDetailModal", () => {
           "https://www.igdb.com/games/mass-effect-legendary-edition"
         )
       })
+    })
+  })
+
+  describe("Split / Unlink duplicate platform refs", () => {
+    const freshGame = () =>
+      makeUserGame({
+        game: {
+          ...makeUserGame().game,
+          igdb_enriched_at: "2026-01-01T00:00:00",
+          hltb_enriched_at: "2026-01-01T00:00:00",
+          steam_tags: [],
+        },
+      })
+
+    it("hides the Split / Unlink section when every platform has at most one ref", async () => {
+      const { getGamePlatformRefs } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 1, platform: "playstation", platform_game_id: "CUSA-111" },
+        { id: 2, platform: "xbox", platform_game_id: "XBOX-222" },
+      ])
+
+      renderModal(freshGame())
+
+      await waitFor(() => expect(getGamePlatformRefs).toHaveBeenCalledWith(1))
+      expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /Unlink/i })).not.toBeInTheDocument()
+    })
+
+    it("shows the Split / Unlink section when a platform has more than one ref", async () => {
+      const { getGamePlatformRefs } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+        { id: 12, platform: "xbox", platform_game_id: "XBOX-333" },
+      ])
+
+      renderModal(freshGame())
+
+      expect(await screen.findByText(/Split \/ Unlink/i)).toBeInTheDocument()
+      expect(screen.getByText("CUSA-111")).toBeInTheDocument()
+      expect(screen.getByText("NPWR-222")).toBeInTheDocument()
+      expect(screen.queryByText("XBOX-333")).not.toBeInTheDocument()
+    })
+
+    it("opens confirmation copy explaining sync recreation and that notes/ratings are not restored", async () => {
+      const { getGamePlatformRefs } = await import("@/lib/api")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+      ])
+
+      renderModal(freshGame())
+
+      await userEvent.click(await screen.findByRole("button", { name: "Unlink NPWR-222" }))
+
+      expect(screen.getByText(/next platform sync/i)).toBeInTheDocument()
+      expect(screen.getByText(/separate card/i)).toBeInTheDocument()
+      expect(screen.getByText(/does not restore manual notes, ratings, or review text/i)).toBeInTheDocument()
+    })
+
+    it("calls unlinkPlatformRef on confirm, updates displayed refs, hides section when back to 1 ref, and shows sync toast", async () => {
+      const { getGamePlatformRefs, unlinkPlatformRef } = await import("@/lib/api")
+      const { toast } = await import("sonner")
+      vi.mocked(getGamePlatformRefs).mockResolvedValueOnce([
+        { id: 10, platform: "playstation", platform_game_id: "CUSA-111" },
+        { id: 11, platform: "playstation", platform_game_id: "NPWR-222" },
+      ])
+      vi.mocked(unlinkPlatformRef).mockResolvedValueOnce({
+        removed_ref_id: 11,
+        platform: "playstation",
+        platform_game_id: "NPWR-222",
+        message: "Unlinked NPWR-222. Run a platform sync to recreate it as its own library entry.",
+        remaining_refs: [{ id: 10, platform: "playstation", platform_game_id: "CUSA-111" }],
+      })
+
+      renderModal(freshGame())
+
+      await userEvent.click(await screen.findByRole("button", { name: "Unlink NPWR-222" }))
+      await userEvent.click(screen.getByRole("button", { name: "Unlink" }))
+
+      await waitFor(() => expect(unlinkPlatformRef).toHaveBeenCalledWith(1, 11))
+      await waitFor(() => expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument())
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/sync/i))
     })
   })
 })
