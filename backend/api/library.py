@@ -667,7 +667,7 @@ def list_recent_merges(
         can_undo = (
             row.undone_at is None
             and db.get(Game, row.winner_game_id) is not None
-            and not game_merge._has_newer_merge(db, user.id, row)
+            and not game_merge.has_newer_merge(db, user.id, row)
         )
         results.append(
             MergeHistoryRead(
@@ -704,6 +704,16 @@ def undo_library_merge(
             detail={"code": exc.code, "message": exc.message},
         )
 
+    if result.restored_user_game is None or result.winner_user_game is None:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "undo_incomplete",
+                "message": "Could not restore both library entries for this merge.",
+            },
+        )
+
     db.commit()
     library_changed(user.id)
 
@@ -712,20 +722,22 @@ def undo_library_merge(
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.id == result.restored_user_game.id)
         .first()
-        if result.restored_user_game is not None
-        else None
     )
     winner_ug = (
         db.query(UserGame)
         .options(joinedload(UserGame.game), joinedload(UserGame.sources))
         .filter(UserGame.id == result.winner_user_game.id)
         .first()
-        if result.winner_user_game is not None
-        else None
     )
-    to_flag = [ug for ug in (restored_ug, winner_ug) if ug is not None]
-    if to_flag:
-        activity.attach_activity_flags(db, user.id, to_flag)
+    if restored_ug is None or winner_ug is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "undo_incomplete",
+                "message": "Could not reload both library entries after undoing the merge.",
+            },
+        )
+    activity.attach_activity_flags(db, user.id, [restored_ug, winner_ug])
 
     return UndoMergeResponse(
         merge_id=result.merge_id,

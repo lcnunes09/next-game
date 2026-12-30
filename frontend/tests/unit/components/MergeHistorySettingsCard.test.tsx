@@ -13,17 +13,10 @@ vi.mock("sonner", () => ({
   },
 }))
 
-vi.mock("@/lib/api", () => {
-  class MockApiError extends Error {
-    status: number
-    constructor(status: number, message: string) {
-      super(message)
-      this.name = "ApiError"
-      this.status = status
-    }
-  }
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api")
   return {
-    ApiError: MockApiError,
+    ...actual,
     getRecentMerges: vi.fn(),
     undoLibraryMerge: vi.fn(),
     updateProfile: vi.fn(),
@@ -170,7 +163,26 @@ describe("MergeHistorySettingsCard", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /^undo$/i }))
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/could not undo|ID is in use/i))
+      expect(toast.error).toHaveBeenCalledWith("ID is in use")
+    })
+  })
+
+  it("shows error state with Retry instead of empty state when loading recent merges fails", async () => {
+    vi.mocked(getRecentMerges)
+      .mockRejectedValueOnce(new Error("Network failure"))
+      .mockResolvedValueOnce([])
+
+    render(<MergeHistorySettingsCard profile={makeProfile()} onSaved={vi.fn()} />)
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent(/could not load recent merges/i)
+    expect(screen.queryByText(/no recent merges recorded yet/i)).not.toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole("button", { name: /^retry$/i }))
+
+    await waitFor(() => {
+      expect(getRecentMerges).toHaveBeenCalledTimes(2)
+      expect(screen.getByText(/no recent merges recorded yet/i)).toBeInTheDocument()
     })
   })
 })

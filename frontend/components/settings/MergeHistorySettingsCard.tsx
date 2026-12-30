@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { SectionHeader } from "@/components/ui/section-header"
 import {
-  ApiError,
+  extractUndoErrorMessage,
   getRecentMerges,
   undoLibraryMerge,
   updateProfile,
@@ -25,31 +25,6 @@ function parseStrictInt(raw: string): number | null {
   const trimmed = raw.trim()
   if (!/^\d+$/.test(trimmed)) return null
   return Number.parseInt(trimmed, 10)
-}
-
-function extractUndoErrorMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    const jsonStart = err.message.indexOf("{")
-    if (jsonStart !== -1) {
-      try {
-        const parsed = JSON.parse(err.message.slice(jsonStart)) as {
-          detail?: string | { message?: string }
-        }
-        if (typeof parsed.detail === "string" && parsed.detail.trim()) {
-          return parsed.detail
-        }
-        if (parsed.detail && typeof parsed.detail === "object" && parsed.detail.message) {
-          return parsed.detail.message
-        }
-      } catch {
-        // Fall through to generic message
-      }
-    }
-    if (err.status === 409) {
-      return "Could not undo this merge because of a conflict with current library data."
-    }
-  }
-  return "Failed to undo merge."
 }
 
 interface MergeHistorySettingsCardProps {
@@ -71,6 +46,7 @@ export function MergeHistorySettingsCard({ profile, onSaved }: MergeHistorySetti
 
   const [merges, setMerges] = useState<MergeHistoryEntry[]>([])
   const [loadingMerges, setLoadingMerges] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<number | null>(null)
 
   useEffect(() => {
@@ -79,11 +55,13 @@ export function MergeHistorySettingsCard({ profile, onSaved }: MergeHistorySetti
 
   const loadMerges = useCallback(async () => {
     setLoadingMerges(true)
+    setLoadError(null)
     try {
       const rows = await getRecentMerges({ includeUndone: true, limit: 20 })
       setMerges(Array.isArray(rows) ? rows : [])
     } catch {
       setMerges([])
+      setLoadError("Could not load recent merges.")
     } finally {
       setLoadingMerges(false)
     }
@@ -187,6 +165,13 @@ export function MergeHistorySettingsCard({ profile, onSaved }: MergeHistorySetti
         <div className="flex items-center gap-2 text-sm text-text-muted">
           <Loader2 className="h-4 w-4 animate-spin" />
           Loading recent merges…
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger-400">
+          <span>{loadError}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadMerges()}>
+            Retry
+          </Button>
         </div>
       ) : merges.length === 0 ? (
         <p className="text-sm text-text-muted">No recent merges recorded yet.</p>

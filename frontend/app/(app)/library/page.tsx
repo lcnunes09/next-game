@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { UserGame, LibraryStats } from "@/types"
 import {
-  getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, undoLibraryMerge, ApiError,
+  getLibrary, getCatalogGames, getStats, triggerSync, recalculateStatuses, undoLibraryMerge, extractUndoErrorMessage, ApiError,
   getPlatforms, getPlatformSyncStatus, syncPlatform, type PlatformAccount, type SyncSource,
 } from "@/lib/api"
 import { useSession } from "@/components/SessionProvider"
@@ -610,6 +610,56 @@ export default function LibraryPage() {
           </div>
         )}
 
+      {recentMerge && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-purple-500/30 bg-purple-500/10 px-4 py-3 text-sm text-text-primary"
+        >
+          <span>
+            Merged <strong>{recentMerge.loserName}</strong> into{" "}
+            <strong>{recentMerge.winnerName}</strong>.
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={undoingMerge}
+              onClick={async () => {
+                setUndoingMerge(true)
+                try {
+                  const res = await undoLibraryMerge(recentMerge.mergeId)
+                  setSelectedGame(res.winner)
+                  setRecentMerge(null)
+                  void loadLibrary({ silent: true })
+                  toast.success(
+                    `Undid merge: restored "${res.restored.game.name}" and "${res.winner.game.name}"`
+                  )
+                } catch (err) {
+                  toast.error(extractUndoErrorMessage(err))
+                } finally {
+                  setUndoingMerge(false)
+                }
+              }}
+            >
+              {undoingMerge ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+              )}
+              Undo
+            </Button>
+            <button
+              type="button"
+              aria-label="Dismiss merge notice"
+              onClick={() => setRecentMerge(null)}
+              className="rounded p-1 text-text-muted hover:text-text-primary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
         {/* ── Loading skeleton ── */}
         {pageState === "loading" && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
@@ -798,60 +848,6 @@ export default function LibraryPage() {
             </div>
           </>
         )}
-      {recentMerge && (
-        <div
-          role="status"
-          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-purple-500/30 bg-purple-500/10 px-4 py-3 text-sm text-text-primary"
-        >
-          <span>
-            Merged <strong>{recentMerge.loserName}</strong> into{" "}
-            <strong>{recentMerge.winnerName}</strong>.
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={undoingMerge}
-              onClick={async () => {
-                setUndoingMerge(true)
-                try {
-                  const res = await undoLibraryMerge(recentMerge.mergeId)
-                  setSelectedGame(res.winner)
-                  setRecentMerge(null)
-                  void loadLibrary({ silent: true })
-                  toast.success(
-                    `Undid merge: restored "${res.restored.game.name}" and "${res.winner.game.name}"`
-                  )
-                } catch (err) {
-                  toast.error(
-                    err instanceof ApiError && err.status === 409
-                      ? "Could not undo this merge because of a conflict with current library data."
-                      : "Failed to undo merge"
-                  )
-                } finally {
-                  setUndoingMerge(false)
-                }
-              }}
-            >
-              {undoingMerge ? (
-                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-              ) : (
-                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-              )}
-              Undo
-            </Button>
-            <button
-              type="button"
-              aria-label="Dismiss merge notice"
-              onClick={() => setRecentMerge(null)}
-              className="rounded p-1 text-text-muted hover:text-text-primary"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {hasOpenedModal && (
         <GameDetailModal
           userGame={selectedGame}

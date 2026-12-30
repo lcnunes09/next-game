@@ -214,6 +214,22 @@ class TestMergeHistoryAndUndoAPI:
         assert resp.status_code == 409
         assert resp.json()["detail"]["code"] == "unique_conflict"
 
+    async def test_undo_returns_409_undo_incomplete_when_entry_missing(self, client, db):
+        from services import game_merge
+
+        make_user(db)
+        fake_result = game_merge.UndoMergeResult(
+            merge_id=1,
+            restored_user_game=None,
+            winner_user_game=None,
+            undone_at=datetime.now(timezone.utc),
+        )
+        with patch("services.game_merge.undo_merge", return_value=fake_result):
+            resp = await client.post("/api/library/merges/1/undo")
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["code"] == "undo_incomplete"
+
     async def test_profile_reads_and_updates_merge_history_retention_days(self, client, db):
         make_user(db)
         get_resp = await client.get("/api/profile")

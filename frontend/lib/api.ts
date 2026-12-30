@@ -141,6 +141,31 @@ export function undoLibraryMerge(mergeId: number): Promise<UndoMergeResponse> {
   })
 }
 
+export function extractUndoErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    const jsonStart = err.message.indexOf("{")
+    if (jsonStart !== -1) {
+      try {
+        const parsed = JSON.parse(err.message.slice(jsonStart)) as {
+          detail?: string | { message?: string }
+        }
+        if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+          return parsed.detail
+        }
+        if (parsed.detail && typeof parsed.detail === "object" && parsed.detail.message) {
+          return parsed.detail.message
+        }
+      } catch {
+        // Fall through to generic message
+      }
+    }
+    if (err.status === 409) {
+      return "Could not undo this merge because of a conflict with current library data."
+    }
+  }
+  return "Failed to undo merge."
+}
+
 export function getGamePlatformRefs(gameId: number): Promise<GamePlatformRef[]> {
   return apiFetch<GamePlatformRef[]>(`/api/library/game/${gameId}/platform-refs`)
 }

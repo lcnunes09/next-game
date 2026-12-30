@@ -75,7 +75,7 @@ vi.mock("@/lib/api", async () => {
   }
 })
 
-import { getLibrary, getStats, undoLibraryMerge } from "@/lib/api"
+import { ApiError, getLibrary, getStats, undoLibraryMerge } from "@/lib/api"
 
 function makeGame(id: number, name: string): UserGame {
   return {
@@ -167,7 +167,7 @@ describe("LibraryPage post-merge undo banner", () => {
     })
   })
 
-  it("shows dismissible undo banner after manual merge and restores both entries on Undo", async () => {
+  it("shows dismissible undo banner above the game grid after manual merge and restores both entries on Undo", async () => {
     render(<LibraryPage />)
     const user = userEvent.setup()
 
@@ -182,6 +182,11 @@ describe("LibraryPage post-merge undo banner", () => {
     expect(banner).toHaveTextContent(/Duplicate Entry/i)
     expect(banner).toHaveTextContent(/Surviving Game/i)
 
+    const gameCard = screen.getByRole("heading", { name: "Surviving Game" })
+    expect(
+      banner.compareDocumentPosition(gameCard) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
     await user.click(screen.getByRole("button", { name: /^undo$/i }))
 
     await waitFor(() => {
@@ -189,5 +194,47 @@ describe("LibraryPage post-merge undo banner", () => {
       expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/restored/i))
     })
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("dismisses the undo banner when clicking the dismiss button", async () => {
+    render(<LibraryPage />)
+    const user = userEvent.setup()
+
+    await waitFor(() => {
+      expect(screen.getByText("Surviving Game")).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText("Surviving Game"))
+    await user.click(await screen.findByRole("button", { name: "Trigger merge" }))
+
+    expect(await screen.findByRole("status")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /dismiss merge notice/i }))
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("surfaces backend detail.message on 409 undo conflict", async () => {
+    vi.mocked(undoLibraryMerge).mockRejectedValueOnce(
+      new ApiError(
+        409,
+        'API error 409: {"detail":{"code":"newer_merge_exists","message":"Undo the newer merge involving this game first."}}',
+      ),
+    )
+
+    render(<LibraryPage />)
+    const user = userEvent.setup()
+
+    await waitFor(() => {
+      expect(screen.getByText("Surviving Game")).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText("Surviving Game"))
+    await user.click(await screen.findByRole("button", { name: "Trigger merge" }))
+
+    await user.click(await screen.findByRole("button", { name: /^undo$/i }))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("Undo the newer merge involving this game first.")
+    })
   })
 })

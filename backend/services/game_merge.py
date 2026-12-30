@@ -731,7 +731,7 @@ def _hand_over_unique(db: Session, loser: Game, winner: Game, field: str) -> Any
     return None
 
 
-def _has_newer_merge(db: Session, user_id: int, record: MergeHistory) -> bool:
+def has_newer_merge(db: Session, user_id: int, record: MergeHistory) -> bool:
     return (
         db.query(MergeHistory.id)
         .filter(
@@ -883,7 +883,7 @@ def undo_merge(db: Session, user_id: int, merge_id: int) -> UndoMergeResult:
     if winner is None:
         raise MergeUndoError(409, "winner_missing", "The merged game no longer exists.")
 
-    if _has_newer_merge(db, user_id, record):
+    if has_newer_merge(db, user_id, record):
         raise MergeUndoError(
             409,
             "newer_merge_exists",
