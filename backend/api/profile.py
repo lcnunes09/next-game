@@ -67,6 +67,14 @@ def get_taste_preview(db: Session = Depends(get_db), steam_id: str = Depends(cur
     }
 
 
+def _profile_read(profile: UserProfile, user) -> UserProfileRead:
+    data = UserProfileRead.model_validate(profile).model_dump()
+    data["merge_history_retention_days"] = (
+        user.merge_history_retention_days if user.merge_history_retention_days is not None else 90
+    )
+    return UserProfileRead(**data)
+
+
 @router.get("", response_model=UserProfileRead)
 def get_profile(db: Session = Depends(get_db), steam_id: str = Depends(current_steam_id)):
     """Get user's taste profile."""
@@ -79,8 +87,8 @@ def get_profile(db: Session = Depends(get_db), steam_id: str = Depends(current_s
         db.add(profile)
         db.commit()
         db.refresh(profile)
-    
-    return profile
+
+    return _profile_read(profile, user)
 
 
 @router.patch("", response_model=UserProfileRead)
@@ -145,6 +153,8 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
     if payload.active_window_days is not None and payload.active_window_days != profile.active_window_days:
         profile.active_window_days = payload.active_window_days
         active_window_changed = True
+    if payload.merge_history_retention_days is not None:
+        user.merge_history_retention_days = payload.merge_history_retention_days
 
     profile.updated_at = datetime.now(timezone.utc)
     db.flush()
@@ -152,6 +162,7 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
         activity.apply_auto_pause(db, user.id, settings=activity.settings_for_profile(profile))
     db.commit()
     db.refresh(profile)
+    db.refresh(user)
 
     if auto_pause_changed or active_window_changed:
         library_changed(user.id)
@@ -164,7 +175,7 @@ def update_profile(payload: UserProfileUpdate, db: Session = Depends(get_db), st
         from api.recommendations import invalidate_discover_batches
         invalidate_discover_batches(user.id)
 
-    return profile
+    return _profile_read(profile, user)
 
 
 @router.get("/auto-pause-preview", response_model=AutoPausePreviewRead)
@@ -226,4 +237,4 @@ def submit_questionnaire(responses: dict, db: Session = Depends(get_db), steam_i
     from api.recommendations import invalidate_discover_batches
     invalidate_discover_batches(user.id)
 
-    return profile
+    return _profile_read(profile, user)

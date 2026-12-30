@@ -12,13 +12,17 @@ is repointed at the winner, and anything the user created by hand takes
 precedence over anything a sync produced.
 """
 import logging
-from typing import Optional
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Optional
 
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from models import (
     Game,
     GamePlatformRef,
+    MergeHistory,
     PlaytimeSnapshot,
     SwitchPlayDay,
     Recommendation,
@@ -38,6 +42,101 @@ _UNIQUE_FIELDS = ("steam_appid", "igdb_id")
 #: Tables that reference a game and have no per-user uniqueness to reconcile —
 #: their rows can simply be repointed.
 _SIMPLE_TABLES = ("recommendation_delivered", "recommendation_feedback", "user_review", "play_changes")
+
+_GAP_FIELDS = (
+    "header_image", "capsule_image", "description",
+    "developer", "publisher", "release_year", "hltb_main", "hltb_extra",
+    "hltb_completionist", "hltb_enriched_at", "steam_tags",
+    "steam_appid_checked_at",
+)
+
+_EXCLUDED_GAME_COLUMNS = frozenset({
+    "metadata_embedding",
+    "metadata_embedding_version",
+    "metadata_embedded_at",
+})
+
+_USER_GAME_OVERWRITE_FIELDS = (
+    "status",
+    "status_locked",
+    "status_updated_at",
+    "is_favorite",
+    "personal_rating",
+    "notes",
+    "hidden",
+)
+
+_DATETIME_GAME_COLUMNS = frozenset({
+    col.name for col in Game.__table__.columns if col.type.__class__.__name__ == "DateTime"
+})
+_DATETIME_USER_GAME_COLUMNS = frozenset({
+    col.name for col in UserGame.__table__.columns if col.type.__class__.__name__ == "DateTime"
+})
+_DATETIME_SOURCE_COLUMNS = frozenset({
+    col.name for col in UserGameSource.__table__.columns if col.type.__class__.__name__ == "DateTime"
+})
+
+
+class MergeUndoError(Exception):
+    """Domain error raised when a merge cannot be safely undone."""
+
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+@dataclass
+class UndoMergeResult:
+    merge_id: int
+    restored_user_game: Optional[UserGame]
+    winner_user_game: Optional[UserGame]
+    undone_at: datetime
+
+
+def _serialize_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc).isoformat()
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return None
+    if isinstance(value, list):
+        return [_serialize_value(item) for item in value]
+    return value
+
+
+def _deserialize_value(value: Any, is_datetime: bool = False) -> Any:
+    if value is None or not is_datetime:
+        return value
+    if isinstance(value, datetime):
+        return value
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def _snapshot_model(obj: Any, excluded: frozenset[str] = frozenset()) -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    for col in obj.__table__.columns:
+        if col.name in excluded:
+            continue
+        data[col.name] = _serialize_value(getattr(obj, col.name))
+    return data
+
+
+def _values_equal(current: Any, recorded_after: Any, is_datetime: bool = False) -> bool:
+    if is_datetime:
+        if current is None and recorded_after is None:
+            return True
+        if current is None or recorded_after is None:
+            return False
+        cur_dt = current if current.tzinfo is not None else current.replace(tzinfo=timezone.utc)
+        rec_dt = _deserialize_value(recorded_after, is_datetime=True)
+        return cur_dt == rec_dt
+    return _serialize_value(current) == recorded_after
 
 
 def conflicts(db: Session, loser: Game, winner: Game) -> Optional[str]:
@@ -103,7 +202,12 @@ def _platform_ids(db: Session, game: Game, platform: str) -> set:
     return {value for (value,) in list(sources) + list(refs) if value}
 
 
-def merge(db: Session, loser: Game, winner: Game) -> Game:
+def merge(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> Game:
     """
     Fold `loser` into `winner` and delete it. Returns the surviving row.
 
@@ -113,18 +217,18 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     if loser.id == winner.id:
         return winner
 
-    _merge_platform_refs(db, loser, winner)
-    _merge_library_entries(db, loser, winner)
-    _merge_recommendations(db, loser, winner)
-    _merge_wishlist(db, loser, winner)
-    _merge_subscription_catalog(db, loser, winner)
-    _merge_playtime_snapshots(db, loser, winner)
-    _merge_switch_play_days(db, loser, winner)
+    _merge_platform_refs(db, loser, winner, _snapshot=_snapshot)
+    _merge_library_entries(db, loser, winner, _snapshot=_snapshot)
+    _merge_recommendations(db, loser, winner, _snapshot=_snapshot)
+    _merge_wishlist(db, loser, winner, _snapshot=_snapshot)
+    _merge_subscription_catalog(db, loser, winner, _snapshot=_snapshot)
+    _merge_playtime_snapshots(db, loser, winner, _snapshot=_snapshot)
+    _merge_switch_play_days(db, loser, winner, _snapshot=_snapshot)
     # Merged totals are not play: both games start from a fresh baseline.
     play_changes.forget_game(db, loser.id)
     play_changes.forget_game(db, winner.id)
-    _repoint_simple_tables(db, loser, winner)
-    _fill_gaps(db, loser, winner)
+    _repoint_simple_tables(db, loser, winner, _snapshot=_snapshot)
+    _fill_gaps(db, loser, winner, _snapshot=_snapshot)
 
     db.delete(loser)
     db.flush()
@@ -132,7 +236,78 @@ def merge(db: Session, loser: Game, winner: Game) -> Game:
     return winner
 
 
-def _merge_platform_refs(db: Session, loser: Game, winner: Game) -> None:
+def prune_expired_merge_history(db: Session, user_id: int, retention_days: int) -> int:
+    """Delete merge_history rows older than `retention_days` for `user_id`.
+
+    A value of 0 (or negative) disables pruning.
+    """
+    if retention_days <= 0:
+        return 0
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    deleted = (
+        db.query(MergeHistory)
+        .filter(MergeHistory.user_id == user_id, MergeHistory.created_at < cutoff)
+        .delete(synchronize_session=False)
+    )
+    return deleted
+
+
+def merge_and_record(
+    db: Session,
+    user_id: int,
+    loser: Game,
+    winner: Game,
+    merge_source: str = "manual",
+    retention_days: int = 90,
+) -> tuple[Game, MergeHistory]:
+    """Prune expired history, snapshot `loser` and deltas, merge, and store
+    a `MergeHistory` row inside the caller's database transaction."""
+    prune_expired_merge_history(db, user_id, retention_days)
+
+    loser_id = loser.id
+    winner_id = winner.id
+    loser_name = loser.name
+    winner_name = winner.name
+
+    snapshot: dict[str, Any] = {
+        "loser_game": _snapshot_model(loser, excluded=_EXCLUDED_GAME_COLUMNS),
+        "winner_unique_handed_over": {},
+        "winner_gap_fills": {},
+        "moved_platform_refs": [],
+        "loser_user_games": [],
+        "repointed_children": {
+            "recommendations": [],
+            "wishlist": [],
+            "subscription_catalog_entries": [],
+            "playtime_snapshots": [],
+            "switch_play_days": [],
+            "simple_tables": {},
+        },
+    }
+
+    survivor = merge(db, loser=loser, winner=winner, _snapshot=snapshot)
+
+    history = MergeHistory(
+        user_id=user_id,
+        winner_game_id=winner_id,
+        loser_game_id=loser_id,
+        winner_name=winner_name,
+        loser_name=loser_name,
+        merge_source=merge_source,
+        snapshot_json=snapshot,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(history)
+    db.flush()
+    return survivor, history
+
+
+def _merge_platform_refs(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     """
     Move every platform id across.
 
@@ -144,11 +319,22 @@ def _merge_platform_refs(db: Session, loser: Game, winner: Game) -> None:
     rebuilt the duplicate row the merge had just removed.
     """
     for ref in db.query(GamePlatformRef).filter_by(game_id=loser.id).all():
+        if _snapshot is not None:
+            _snapshot["moved_platform_refs"].append({
+                "id": ref.id,
+                "platform": ref.platform,
+                "platform_game_id": ref.platform_game_id,
+            })
         ref.game_id = winner.id
     db.flush()
 
 
-def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
+def _merge_library_entries(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     """
     Combine the two library entries, keeping the user's own choices.
 
@@ -163,9 +349,32 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
             .first()
         )
         if surviving is None:
+            if _snapshot is not None:
+                _snapshot["loser_user_games"].append({
+                    "data": _snapshot_model(losing_entry),
+                    "repointed": True,
+                    "surviving_user_game_id": None,
+                    "surviving_changes": {},
+                    "sources": [],
+                })
             losing_entry.game_id = winner.id
             db.flush()
             continue
+
+        ug_entry_snap: Optional[dict[str, Any]] = None
+        surviving_before: dict[str, Any] = {}
+        if _snapshot is not None:
+            ug_entry_snap = {
+                "data": _snapshot_model(losing_entry),
+                "repointed": False,
+                "surviving_user_game_id": surviving.id,
+                "surviving_changes": {},
+                "sources": [],
+            }
+            surviving_before = {
+                field: _serialize_value(getattr(surviving, field))
+                for field in _USER_GAME_OVERWRITE_FIELDS
+            }
 
         for source in db.query(UserGameSource).filter_by(user_game_id=losing_entry.id).all():
             clash = (
@@ -174,6 +383,13 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
                 .first()
             )
             if clash is None:
+                if ug_entry_snap is not None:
+                    ug_entry_snap["sources"].append({
+                        "data": _snapshot_model(source),
+                        "action": "repointed",
+                        "clash_source_id": None,
+                        "clash_gap_fills": {},
+                    })
                 source.user_game_id = surviving.id
             else:
                 # Both rows have a source for the same platform — not
@@ -182,7 +398,15 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
                 # separate entries that only converge here, after an IGDB
                 # match. Deleting the clash outright would silently drop
                 # whichever half arrived second on every future sync.
-                _fill_source_gaps(clash, source)
+                clash_fills: dict[str, dict[str, Any]] = {}
+                _fill_source_gaps(clash, source, _fills=clash_fills if ug_entry_snap is not None else None)
+                if ug_entry_snap is not None:
+                    ug_entry_snap["sources"].append({
+                        "data": _snapshot_model(source),
+                        "action": "merged_deleted",
+                        "clash_source_id": clash.id,
+                        "clash_gap_fills": clash_fills,
+                    })
                 db.delete(source)
 
         # The losing entry still holds those sources in its ORM collection, and
@@ -229,6 +453,16 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
         surviving.notes = surviving.notes or losing_entry.notes
         surviving.hidden = surviving.hidden and losing_entry.hidden
 
+        if ug_entry_snap is not None:
+            for field in _USER_GAME_OVERWRITE_FIELDS:
+                after_val = _serialize_value(getattr(surviving, field))
+                if after_val != surviving_before[field]:
+                    ug_entry_snap["surviving_changes"][field] = {
+                        "before": surviving_before[field],
+                        "after": after_val,
+                    }
+            _snapshot["loser_user_games"].append(ug_entry_snap)
+
         db.delete(losing_entry)
         db.flush()
 
@@ -238,29 +472,54 @@ def _merge_library_entries(db: Session, loser: Game, winner: Game) -> None:
         library_rollup.recompute(db, surviving)
 
 
-def _merge_recommendations(db: Session, loser: Game, winner: Game) -> None:
+def _merge_recommendations(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     for rec in db.query(Recommendation).filter_by(game_id=loser.id).all():
         clash = (
             db.query(Recommendation)
             .filter_by(user_id=rec.user_id, game_id=winner.id)
             .first()
         )
-        db.delete(rec) if clash else setattr(rec, "game_id", winner.id)
+        if clash:
+            db.delete(rec)
+        else:
+            if _snapshot is not None:
+                _snapshot["repointed_children"]["recommendations"].append(rec.id)
+            rec.game_id = winner.id
     db.flush()
 
 
-def _merge_wishlist(db: Session, loser: Game, winner: Game) -> None:
+def _merge_wishlist(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     for item in db.query(UserWishlist).filter_by(game_id=loser.id).all():
         clash = (
             db.query(UserWishlist)
             .filter_by(user_id=item.user_id, game_id=winner.id)
             .first()
         )
-        db.delete(item) if clash else setattr(item, "game_id", winner.id)
+        if clash:
+            db.delete(item)
+        else:
+            if _snapshot is not None:
+                _snapshot["repointed_children"]["wishlist"].append(item.id)
+            item.game_id = winner.id
     db.flush()
 
 
-def _merge_subscription_catalog(db: Session, loser: Game, winner: Game) -> None:
+def _merge_subscription_catalog(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     """
     Repoint Game Pass / PS Plus catalog membership.
 
@@ -282,11 +541,21 @@ def _merge_subscription_catalog(db: Session, loser: Game, winner: Game) -> None:
             .filter_by(game_id=winner.id, source=entry.source, user_id=entry.user_id)
             .first()
         )
-        db.delete(entry) if clash else setattr(entry, "game_id", winner.id)
+        if clash:
+            db.delete(entry)
+        else:
+            if _snapshot is not None:
+                _snapshot["repointed_children"]["subscription_catalog_entries"].append(entry.id)
+            entry.game_id = winner.id
     db.flush()
 
 
-def _merge_playtime_snapshots(db: Session, loser: Game, winner: Game) -> None:
+def _merge_playtime_snapshots(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     """
     Move the loser's weekly playtime rows onto the winner so the history is not
     lost with it (game_id cascades on delete — specs/playtime-snapshots.md).
@@ -302,11 +571,18 @@ def _merge_playtime_snapshots(db: Session, loser: Game, winner: Game) -> None:
         if clash:
             db.delete(row)
         else:
+            if _snapshot is not None:
+                _snapshot["repointed_children"]["playtime_snapshots"].append(row.id)
             row.game_id = winner.id
     db.flush()
 
 
-def _merge_switch_play_days(db: Session, loser: Game, winner: Game) -> None:
+def _merge_switch_play_days(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     """Move the loser's Switch play days onto the winner; a day the winner
     already has stays as it is (specs/playtime-snapshots.md, Phase 3)."""
     for row in db.query(SwitchPlayDay).filter_by(game_id=loser.id).all():
@@ -318,14 +594,29 @@ def _merge_switch_play_days(db: Session, loser: Game, winner: Game) -> None:
         if clash:
             db.delete(row)
         else:
+            if _snapshot is not None:
+                _snapshot["repointed_children"]["switch_play_days"].append(row.id)
             row.game_id = winner.id
     db.flush()
 
 
-def _repoint_simple_tables(db: Session, loser: Game, winner: Game) -> None:
-    from sqlalchemy import text
-
+def _repoint_simple_tables(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     for table in _SIMPLE_TABLES:
+        if _snapshot is not None:
+            ids = [
+                row_id
+                for (row_id,) in db.execute(
+                    text(f"SELECT id FROM {table} WHERE game_id = :loser"),
+                    {"loser": loser.id},
+                ).all()
+            ]
+            if ids:
+                _snapshot["repointed_children"]["simple_tables"][table] = ids
         db.execute(
             text(f"UPDATE {table} SET game_id = :winner WHERE game_id = :loser"),
             {"winner": winner.id, "loser": loser.id},
@@ -361,10 +652,18 @@ def _extra_has_fuller_achievements(target: UserGameSource, extra: UserGameSource
     return False
 
 
-def _fill_source_gaps(target: UserGameSource, extra: UserGameSource) -> None:
+def _fill_source_gaps(
+    target: UserGameSource,
+    extra: UserGameSource,
+    _fills: Optional[dict[str, dict[str, Any]]] = None,
+) -> None:
     """Take anything `target` is missing from `extra`, and prefer the fuller
     achievement list when both same-platform sources report totals. `extra` is
     deleted by the caller right after this."""
+    before: dict[str, Any] = {}
+    if _fills is not None:
+        before = {f: _serialize_value(getattr(target, f, None)) for f in _SOURCE_GAP_FIELDS}
+
     if _extra_has_fuller_achievements(target, extra):
         for field in _ACHIEVEMENT_FIELDS:
             value = getattr(extra, field, None)
@@ -374,23 +673,38 @@ def _fill_source_gaps(target: UserGameSource, extra: UserGameSource) -> None:
         if getattr(target, field, None) is None and getattr(extra, field, None) is not None:
             setattr(target, field, getattr(extra, field))
 
+    if _fills is not None:
+        for field in _SOURCE_GAP_FIELDS:
+            after_val = _serialize_value(getattr(target, field, None))
+            if after_val != before[field]:
+                _fills[field] = {"before": before[field], "after": after_val}
 
-def _fill_gaps(db: Session, loser: Game, winner: Game) -> None:
+
+def _fill_gaps(
+    db: Session,
+    loser: Game,
+    winner: Game,
+    _snapshot: Optional[dict[str, Any]] = None,
+) -> None:
     """Take anything the winner is missing — never overwrite what it has."""
     for field in _UNIQUE_FIELDS:
-        _hand_over_unique(db, loser, winner, field)
+        handed = _hand_over_unique(db, loser, winner, field)
+        if handed is not None and _snapshot is not None:
+            _snapshot["winner_unique_handed_over"][field] = {"before": None, "after": handed}
 
-    for field in (
-        "header_image", "capsule_image", "description",
-        "developer", "publisher", "release_year", "hltb_main", "hltb_extra",
-        "hltb_completionist", "hltb_enriched_at", "steam_tags",
-        "steam_appid_checked_at",
-    ):
-        if not getattr(winner, field, None) and getattr(loser, field, None):
-            setattr(winner, field, getattr(loser, field))
+    for field in _GAP_FIELDS:
+        before_val = getattr(winner, field, None)
+        loser_val = getattr(loser, field, None)
+        if not before_val and loser_val:
+            if _snapshot is not None:
+                _snapshot["winner_gap_fills"][field] = {
+                    "before": _serialize_value(before_val),
+                    "after": _serialize_value(loser_val),
+                }
+            setattr(winner, field, loser_val)
 
 
-def _hand_over_unique(db: Session, loser: Game, winner: Game, field: str) -> None:
+def _hand_over_unique(db: Session, loser: Game, winner: Game, field: str) -> Any:
     """
     Move a value the database only lets one row hold.
 
@@ -400,10 +714,12 @@ def _hand_over_unique(db: Session, loser: Game, winner: Game, field: str) -> Non
     index rejects it. That is what killed the hourly enrichment batch:
     "Into the Breach" existed as both a Steam library row and a catalog row,
     and the merge raised UniqueViolation on ix_games_steam_appid.
+
+    Returns the handed-over value if `winner` took it, otherwise None.
     """
     value = getattr(loser, field, None)
     if value is None:
-        return
+        return None
 
     setattr(loser, field, None)
     db.flush()
@@ -411,3 +727,308 @@ def _hand_over_unique(db: Session, loser: Game, winner: Game, field: str) -> Non
     if not getattr(winner, field, None):
         setattr(winner, field, value)
         db.flush()
+        return value
+    return None
+
+
+def _has_newer_merge(db: Session, user_id: int, record: MergeHistory) -> bool:
+    return (
+        db.query(MergeHistory.id)
+        .filter(
+            MergeHistory.user_id == user_id,
+            MergeHistory.undone_at.is_(None),
+            MergeHistory.id > record.id,
+            or_(
+                MergeHistory.winner_game_id == record.winner_game_id,
+                MergeHistory.loser_game_id == record.winner_game_id,
+            ),
+        )
+        .first()
+        is not None
+    )
+
+
+def _preflight_unique_conflicts(
+    db: Session,
+    winner: Game,
+    snapshot: dict[str, Any],
+) -> None:
+    loser_data = snapshot.get("loser_game") or {}
+    handed_over = snapshot.get("winner_unique_handed_over") or {}
+
+    for field in _UNIQUE_FIELDS:
+        target_val = handed_over[field]["after"] if field in handed_over else loser_data.get(field)
+        if target_val is None:
+            continue
+        holder = (
+            db.query(Game)
+            .filter(getattr(Game, field) == target_val, Game.id != winner.id)
+            .first()
+        )
+        if holder is not None:
+            raise MergeUndoError(
+                409,
+                "unique_conflict",
+                f"Cannot undo: {field}={target_val} is now used by another game ({holder.name}).",
+            )
+        if field not in handed_over and getattr(winner, field) == target_val:
+            raise MergeUndoError(
+                409,
+                "unique_conflict",
+                f"Cannot undo: {field}={target_val} is now held by {winner.name}.",
+            )
+
+    for ref in snapshot.get("moved_platform_refs") or []:
+        existing = (
+            db.query(GamePlatformRef)
+            .filter_by(platform=ref["platform"], platform_game_id=ref["platform_game_id"])
+            .first()
+        )
+        if existing is not None and existing.game_id != winner.id:
+            raise MergeUndoError(
+                409,
+                "unique_conflict",
+                (
+                    f"Cannot undo: platform ID {ref['platform']}:{ref['platform_game_id']} "
+                    "is now linked to another game."
+                ),
+            )
+
+
+def _build_restored_game(db: Session, original_id: int, loser_data: dict[str, Any]) -> Game:
+    kwargs: dict[str, Any] = {}
+    valid_cols = {c.name for c in Game.__table__.columns} - _EXCLUDED_GAME_COLUMNS - {"id"}
+    for key, val in loser_data.items():
+        if key not in valid_cols:
+            continue
+        kwargs[key] = _deserialize_value(val, is_datetime=key in _DATETIME_GAME_COLUMNS)
+
+    if db.get(Game, original_id) is None:
+        kwargs["id"] = original_id
+    restored = Game(**kwargs)
+    db.add(restored)
+    db.flush()
+    return restored
+
+
+def _restore_source_kwargs(data: dict[str, Any], user_game_id: int) -> dict[str, Any]:
+    valid_cols = {c.name for c in UserGameSource.__table__.columns} - {"id", "user_game_id"}
+    kwargs: dict[str, Any] = {"user_game_id": user_game_id}
+    for key, val in data.items():
+        if key not in valid_cols:
+            continue
+        kwargs[key] = _deserialize_value(val, is_datetime=key in _DATETIME_SOURCE_COLUMNS)
+    return kwargs
+
+
+def _restore_user_game_kwargs(data: dict[str, Any], game_id: int) -> dict[str, Any]:
+    valid_cols = {c.name for c in UserGame.__table__.columns} - {"id", "game_id"}
+    kwargs: dict[str, Any] = {"game_id": game_id}
+    for key, val in data.items():
+        if key not in valid_cols:
+            continue
+        kwargs[key] = _deserialize_value(val, is_datetime=key in _DATETIME_USER_GAME_COLUMNS)
+    return kwargs
+
+
+def _restore_repointed_children(
+    db: Session,
+    winner_id: int,
+    restored_id: int,
+    children: dict[str, Any],
+) -> None:
+    model_map = (
+        ("recommendations", Recommendation),
+        ("wishlist", UserWishlist),
+        ("subscription_catalog_entries", SubscriptionCatalogEntry),
+        ("playtime_snapshots", PlaytimeSnapshot),
+        ("switch_play_days", SwitchPlayDay),
+    )
+    for key, model_cls in model_map:
+        ids = children.get(key) or []
+        if ids:
+            (
+                db.query(model_cls)
+                .filter(model_cls.id.in_(ids), model_cls.game_id == winner_id)
+                .update({model_cls.game_id: restored_id}, synchronize_session=False)
+            )
+    simple_tables = children.get("simple_tables") or {}
+    for table, ids in simple_tables.items():
+        if table not in _SIMPLE_TABLES or not ids:
+            continue
+        for row_id in ids:
+            db.execute(
+                text(f"UPDATE {table} SET game_id = :restored WHERE id = :id AND game_id = :winner"),
+                {"restored": restored_id, "id": row_id, "winner": winner_id},
+            )
+    db.flush()
+
+
+def undo_merge(db: Session, user_id: int, merge_id: int) -> UndoMergeResult:
+    """Undo a recorded merge inside the caller's transaction.
+
+    Raises MergeUndoError with status 404 or 409 when undo cannot safely proceed.
+    """
+    record = (
+        db.query(MergeHistory)
+        .filter(MergeHistory.id == merge_id, MergeHistory.user_id == user_id)
+        .first()
+    )
+    if record is None:
+        raise MergeUndoError(404, "not_found", "Merge record not found.")
+    if record.undone_at is not None:
+        raise MergeUndoError(409, "already_undone", "This merge has already been undone.")
+
+    winner = db.get(Game, record.winner_game_id)
+    if winner is None:
+        raise MergeUndoError(409, "winner_missing", "The merged game no longer exists.")
+
+    if _has_newer_merge(db, user_id, record):
+        raise MergeUndoError(
+            409,
+            "newer_merge_exists",
+            "Undo the newer merge involving this game first.",
+        )
+
+    snapshot = record.snapshot_json or {}
+    _preflight_unique_conflicts(db, winner, snapshot)
+
+    # 1. Release handed-over unique fields from winner only where still matching.
+    for field, delta in (snapshot.get("winner_unique_handed_over") or {}).items():
+        if getattr(winner, field, None) == delta["after"]:
+            setattr(winner, field, delta["before"])
+    db.flush()
+
+    # 2. Recreate the losing Game row (reusing original id when free).
+    restored_game = _build_restored_game(db, record.loser_game_id, snapshot.get("loser_game") or {})
+
+    # 3. Move back recorded GamePlatformRef rows (or recreate if removed since merge).
+    for ref_data in snapshot.get("moved_platform_refs") or []:
+        existing = (
+            db.query(GamePlatformRef)
+            .filter_by(platform=ref_data["platform"], platform_game_id=ref_data["platform_game_id"])
+            .first()
+        )
+        if existing is not None:
+            existing.game_id = restored_game.id
+        else:
+            db.add(
+                GamePlatformRef(
+                    game_id=restored_game.id,
+                    platform=ref_data["platform"],
+                    platform_game_id=ref_data["platform_game_id"],
+                )
+            )
+    db.flush()
+
+    # 4. Restore losing UserGame / UserGameSource rows and roll back surviving deltas safely.
+    restored_ug_for_user: Optional[UserGame] = None
+    winner_ug_for_user: Optional[UserGame] = None
+
+    for ug_snap in snapshot.get("loser_user_games") or []:
+        ug_data = ug_snap.get("data") or {}
+        if ug_snap.get("repointed"):
+            repointed_ug = (
+                db.query(UserGame)
+                .filter_by(user_id=ug_data["user_id"], game_id=winner.id)
+                .first()
+            )
+            if repointed_ug is not None:
+                repointed_ug.game_id = restored_game.id
+                db.flush()
+                if repointed_ug.user_id == user_id:
+                    restored_ug_for_user = repointed_ug
+            continue
+
+        restored_ug = UserGame(**_restore_user_game_kwargs(ug_data, restored_game.id))
+        db.add(restored_ug)
+        db.flush()
+
+        surviving = (
+            db.query(UserGame)
+            .filter_by(user_id=ug_data["user_id"], game_id=winner.id)
+            .first()
+        )
+
+        for src_snap in ug_snap.get("sources") or []:
+            src_data = src_snap.get("data") or {}
+            action = src_snap.get("action")
+            if action == "repointed" and surviving is not None:
+                moved_src = (
+                    db.query(UserGameSource)
+                    .filter_by(
+                        user_game_id=surviving.id,
+                        platform=src_data["platform"],
+                        format=src_data.get("format", "digital"),
+                    )
+                    .first()
+                )
+                if moved_src is not None:
+                    moved_src.user_game_id = restored_ug.id
+                    db.flush()
+                    db.refresh(surviving)
+                else:
+                    db.add(UserGameSource(**_restore_source_kwargs(src_data, restored_ug.id)))
+            elif action == "merged_deleted":
+                clash_id = src_snap.get("clash_source_id")
+                clash_src = db.get(UserGameSource, clash_id) if clash_id is not None else None
+                if clash_src is not None:
+                    for field, delta in (src_snap.get("clash_gap_fills") or {}).items():
+                        is_dt = field in _DATETIME_SOURCE_COLUMNS
+                        if _values_equal(getattr(clash_src, field, None), delta["after"], is_datetime=is_dt):
+                            setattr(clash_src, field, _deserialize_value(delta["before"], is_datetime=is_dt))
+                db.add(UserGameSource(**_restore_source_kwargs(src_data, restored_ug.id)))
+
+        db.flush()
+        if surviving is not None:
+            for field, delta in (ug_snap.get("surviving_changes") or {}).items():
+                is_dt = field in _DATETIME_USER_GAME_COLUMNS
+                if _values_equal(getattr(surviving, field, None), delta["after"], is_datetime=is_dt):
+                    setattr(surviving, field, _deserialize_value(delta["before"], is_datetime=is_dt))
+            db.flush()
+            library_rollup.recompute(db, surviving)
+            if surviving.user_id == user_id:
+                winner_ug_for_user = surviving
+
+        library_rollup.recompute(db, restored_ug)
+        if restored_ug.user_id == user_id:
+            restored_ug_for_user = restored_ug
+
+    if winner_ug_for_user is None:
+        winner_ug_for_user = (
+            db.query(UserGame).filter_by(user_id=user_id, game_id=winner.id).first()
+        )
+    if restored_ug_for_user is None:
+        restored_ug_for_user = (
+            db.query(UserGame).filter_by(user_id=user_id, game_id=restored_game.id).first()
+        )
+
+    # 5. Move back recorded child rows.
+    _restore_repointed_children(
+        db,
+        winner_id=winner.id,
+        restored_id=restored_game.id,
+        children=snapshot.get("repointed_children") or {},
+    )
+
+    # 6. Roll back winner gap-fills only where still matching copied values.
+    for field, delta in (snapshot.get("winner_gap_fills") or {}).items():
+        is_dt = field in _DATETIME_GAME_COLUMNS
+        if _values_equal(getattr(winner, field, None), delta["after"], is_datetime=is_dt):
+            setattr(winner, field, _deserialize_value(delta["before"], is_datetime=is_dt))
+
+    # 7. Stamp undone_at.
+    undone_at = datetime.now(timezone.utc)
+    record.undone_at = undone_at
+    db.flush()
+
+    logger.info(
+        "Undid merge %s: restored game %s (%r) from winner %s (%r)",
+        record.id, restored_game.id, restored_game.name, winner.id, winner.name,
+    )
+    return UndoMergeResult(
+        merge_id=record.id,
+        restored_user_game=restored_ug_for_user,
+        winner_user_game=winner_ug_for_user,
+        undone_at=undone_at,
+    )
