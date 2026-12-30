@@ -1,4 +1,4 @@
-import type { UserGame, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead } from "@/types"
+import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -121,6 +121,16 @@ export function mergeLibraryGames(payload: {
   return apiFetch<UserGame>("/api/library/merge", {
     method: "POST",
     body: JSON.stringify(payload),
+  })
+}
+
+export function getGamePlatformRefs(gameId: number): Promise<GamePlatformRef[]> {
+  return apiFetch<GamePlatformRef[]>(`/api/library/game/${gameId}/platform-refs`)
+}
+
+export function unlinkPlatformRef(gameId: number, refId: number): Promise<UnlinkPlatformRefResponse> {
+  return apiFetch<UnlinkPlatformRefResponse>(`/api/library/game/${gameId}/platform-refs/${refId}`, {
+    method: "DELETE",
   })
 }
 

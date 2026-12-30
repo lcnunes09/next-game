@@ -119,6 +119,20 @@ export interface UserGameSource {
   is_current?: boolean
 }
 
+export interface GamePlatformRef {
+  id: number
+  platform: string
+  platform_game_id: string
+}
+
+export interface UnlinkPlatformRefResponse {
+  removed_ref_id: number
+  platform: string
+  platform_game_id: string
+  message: string
+  remaining_refs: GamePlatformRef[]
+}
+
 export interface Recommendation {
   id: number
   game_id: number  // Foreign key to game

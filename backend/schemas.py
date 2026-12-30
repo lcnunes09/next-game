@@ -119,6 +119,21 @@ class LibraryMergeRequest(BaseModel):
     winner_game_id: int
     allow_same_platform_conflict: bool = False
 
+
+class GamePlatformRefRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    platform: str
+    platform_game_id: str
+
+
+class UnlinkPlatformRefResponse(BaseModel):
+    removed_ref_id: int
+    platform: str
+    platform_game_id: str
+    message: str
+    remaining_refs: list[GamePlatformRefRead]
+
 class UserGameSourceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

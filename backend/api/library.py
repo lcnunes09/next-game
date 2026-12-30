@@ -13,8 +13,15 @@ from database import get_db
 from api.deps import current_steam_id, current_user
 import platforms
 from services import sync_messages, sync_state, sync_status
-from models import User, UserGame, UserGameSource, Game, SubscriptionCatalogEntry
-from schemas import LibraryMergeRequest, UserGameRead, UserGameUpdate, VALID_STATUSES
+from models import User, UserGame, UserGameSource, Game, GamePlatformRef, SubscriptionCatalogEntry
+from schemas import (
+    GamePlatformRefRead,
+    LibraryMergeRequest,
+    UnlinkPlatformRefResponse,
+    UserGameRead,
+    UserGameUpdate,
+    VALID_STATUSES,
+)
 from services import activity, library_rollup
 from services.library_rollup import compute_auto_status
 
@@ -478,6 +485,92 @@ def set_source_current(
     )
     activity.attach_activity_flags(db, user.id, [ug])
     return ug
+
+
+def _ordered_platform_refs(db: Session, game_id: int) -> list[GamePlatformRef]:
+    return (
+        db.query(GamePlatformRef)
+        .filter(GamePlatformRef.game_id == game_id)
+        .order_by(GamePlatformRef.platform, GamePlatformRef.platform_game_id, GamePlatformRef.id)
+        .all()
+    )
+
+
+@router.get("/game/{game_id}/platform-refs", response_model=list[GamePlatformRefRead])
+def get_game_platform_refs(
+    game_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Return platform IDs linked to a game in the current user's library."""
+    owned = (
+        db.query(UserGame.id)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
+        .first()
+    )
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Game not in library")
+    return _ordered_platform_refs(db, game_id)
+
+
+@router.delete("/game/{game_id}/platform-refs/{ref_id}", response_model=UnlinkPlatformRefResponse)
+def unlink_game_platform_ref(
+    game_id: int,
+    ref_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Unlink one duplicate platform ID so the next platform sync recreates it separately.
+
+    Refuses to remove the last remaining ref for a platform on the game.
+    """
+    owned = (
+        db.query(UserGame.id)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
+        .first()
+    )
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Game not in library")
+
+    ref = (
+        db.query(GamePlatformRef)
+        .filter(GamePlatformRef.id == ref_id, GamePlatformRef.game_id == game_id)
+        .first()
+    )
+    if ref is None:
+        raise HTTPException(status_code=404, detail="Platform ID not found for this game")
+
+    platform_count = (
+        db.query(GamePlatformRef)
+        .filter(GamePlatformRef.game_id == game_id, GamePlatformRef.platform == ref.platform)
+        .count()
+    )
+    if platform_count <= 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot remove the last platform ID for this platform.",
+        )
+
+    removed_id = ref.id
+    removed_platform = ref.platform
+    removed_platform_game_id = ref.platform_game_id
+    db.delete(ref)
+    db.commit()
+
+    from services.library_cache import library_changed
+    library_changed(user.id)
+
+    remaining = _ordered_platform_refs(db, game_id)
+    return UnlinkPlatformRefResponse(
+        removed_ref_id=removed_id,
+        platform=removed_platform,
+        platform_game_id=removed_platform_game_id,
+        message=(
+            f"Unlinked {removed_platform_game_id}. "
+            "Run a platform sync to recreate it as its own library entry."
+        ),
+        remaining_refs=[GamePlatformRefRead.model_validate(r) for r in remaining],
+    )
 
 
 @router.post("/merge", response_model=UserGameRead)

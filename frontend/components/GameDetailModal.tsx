@@ -17,8 +17,8 @@ import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreCol
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
-import type { UserGame, UserGameSource, GameStatus } from "@/types"
-import { updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment } from "@/lib/api"
+import type { UserGame, UserGameSource, GamePlatformRef, GameStatus } from "@/types"
+import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef } from "@/lib/api"
 import { toast } from "sonner"
 
 // Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
@@ -88,6 +88,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [addSourceFormat, setAddSourceFormat] = useState<"digital" | "physical">("physical")
   const [submittingAddSource, setSubmittingAddSource] = useState(false)
   const [showMergeDialog, setShowMergeDialog] = useState(false)
+  const [platformRefs, setPlatformRefs] = useState<GamePlatformRef[]>([])
+  const [pendingUnlinkRef, setPendingUnlinkRef] = useState<GamePlatformRef | null>(null)
+  const [unlinkingRefId, setUnlinkingRefId] = useState<number | null>(null)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
   const [fieldsSaveState, setFieldsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
@@ -153,8 +156,32 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setFieldsSaveState("idle")
     } else if (gameOnly && open) {
       setGame(gameOnly)
+      setPlatformRefs([])
     }
   }, [userGame?.id, open, userGame, gameOnly])
+
+  const activeGameIdRef = useRef<number | null>(game?.id ?? null)
+
+  useEffect(() => {
+    activeGameIdRef.current = open ? (game?.id ?? null) : null
+    setPlatformRefs([])
+    setPendingUnlinkRef(null)
+    if (!open || !inLibrary || !game?.id) {
+      return
+    }
+    let cancelled = false
+    const gameId = game.id
+    getGamePlatformRefs(gameId)
+      .then((refs) => {
+        if (!cancelled) setPlatformRefs(refs ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setPlatformRefs([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, inLibrary, game?.id])
 
   // Trigger enrichment when the modal opens for a game still missing IGDB
   // data, HLTB times, or community tags — or whose IGDB data is stale (see
@@ -630,6 +657,48 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  async function confirmUnlinkRef() {
+    const ref = pendingUnlinkRef
+    if (!ref || !game) return
+    const targetGameId = game.id
+    setUnlinkingRefId(ref.id)
+    try {
+      const result = await unlinkPlatformRef(targetGameId, ref.id)
+      if (activeGameIdRef.current === targetGameId) {
+        setPlatformRefs(result.remaining_refs)
+      }
+      toast.success(result.message)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        toast.error(`Can't unlink ${ref.platform_game_id}: it's the last platform ID for this platform.`)
+        getGamePlatformRefs(targetGameId)
+          .then((refs) => {
+            if (activeGameIdRef.current === targetGameId) setPlatformRefs(refs ?? [])
+          })
+          .catch(() => {})
+      } else if (err instanceof ApiError && err.status === 404) {
+        toast.error(`${ref.platform_game_id} was already removed.`)
+        getGamePlatformRefs(targetGameId)
+          .then((refs) => {
+            if (activeGameIdRef.current === targetGameId) setPlatformRefs(refs ?? [])
+          })
+          .catch(() => {})
+      } else {
+        toast.error(`Couldn't unlink ${ref.platform_game_id}`)
+      }
+    } finally {
+      setUnlinkingRefId(null)
+    }
+  }
+
+  const duplicatePlatformGroups = (() => {
+    const byPlatform: Record<string, GamePlatformRef[]> = {}
+    for (const ref of platformRefs) {
+      ;(byPlatform[ref.platform] ??= []).push(ref)
+    }
+    return Object.entries(byPlatform).filter(([, refs]) => refs.length > 1)
+  })()
+
   async function toggleHidden() {
     if (!userGame || !game) return
     setSaving(true)
@@ -1049,6 +1118,40 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   </button>
                 </div>
               )}
+              {inLibrary && duplicatePlatformGroups.length > 0 && (
+                <div className="mt-2 rounded-lg border border-bg-border/80 bg-bg-elevated/50 px-3 py-2">
+                  <p className="text-2xs font-medium uppercase tracking-wide text-text-muted mb-1.5">
+                    Split / Unlink duplicate platform IDs
+                  </p>
+                  <div className="space-y-1.5">
+                    {duplicatePlatformGroups.map(([platform, refs]) => {
+                      const label = platformConfig(platform)?.label ?? platform
+                      return (
+                        <div key={platform} className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="text-text-secondary">{label}:</span>
+                          {refs.map((ref) => (
+                            <span
+                              key={ref.id}
+                              className="inline-flex items-center gap-1 rounded border border-bg-border bg-bg-card px-2 py-0.5 text-text-secondary"
+                            >
+                              <code className="font-mono text-2xs text-text-primary">{ref.platform_game_id}</code>
+                              <button
+                                type="button"
+                                onClick={() => setPendingUnlinkRef(ref)}
+                                disabled={unlinkingRefId === ref.id}
+                                aria-label={`Unlink ${ref.platform_game_id}`}
+                                className="ml-0.5 rounded text-2xs text-warning-400 hover:text-warning-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                Unlink
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1351,6 +1454,20 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         }}
       />
     )}
+    <ConfirmDialog
+      open={pendingUnlinkRef !== null}
+      onOpenChange={(next) => {
+        if (!next) setPendingUnlinkRef(null)
+      }}
+      title="Unlink platform ID?"
+      description={
+        pendingUnlinkRef
+          ? `Unlink "${pendingUnlinkRef.platform_game_id}" (${platformConfig(pendingUnlinkRef.platform)?.label ?? pendingUnlinkRef.platform}) from "${game.name}"? The next platform sync will recreate it as a separate card. This does not restore manual notes, ratings, or review text from before a merge.`
+          : ""
+      }
+      confirmLabel="Unlink"
+      onConfirm={confirmUnlinkRef}
+    />
     <ConfirmDialog
       open={pendingRemoval !== null}
       onOpenChange={(next) => {
