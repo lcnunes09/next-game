@@ -314,3 +314,4 @@ child process.
 | 2026-12-21 | Phase 2 built as an opt-in (`next-game secrets`, `next-game dev`, `.env.tpl`, Compose `${VAR:-}` passthrough); `TOKEN_ENCRYPTION_KEY` can come from 1Password | Claude |
 | 2026-12-21 | Phase 2 confirmed working with a real 1Password account; spec marked done, leftovers listed as optional follow-ups | Claude |
 | 2026-12-29 | `next-game rebuild` (`frontend`, `backend`, `all`) now also passes `signin` to `preflight_secrets`, matching `next-game update` | Antigravity |
+| 2026-12-29 | Every command calling `preflight_secrets` / `with_secrets` now attempts interactive `op signin` automatically when `secrets on` and expired | Antigravity |
