@@ -1,6 +1,6 @@
 # Spec: Merge Safety, Split & Undo
 
-> **Status**: `approved`
+> **Status**: `evolving`
 > **Area**: `full-stack` (`backend/models.py`, `backend/alembic/versions/0083_merge_history.py`, `backend/services/game_merge.py`, `backend/api/library.py`, `backend/schemas.py`, `frontend/lib/api.ts`, `frontend/types/index.ts`, `frontend/components/MergeGameDialog.tsx`, `frontend/components/GameDetailModal.tsx`, `frontend/app/(app)/library/page.tsx`, `frontend/app/(app)/settings/`)
 > **Last updated**: 2026-12-30
 
@@ -81,7 +81,8 @@ This spec introduces three independent safety and recovery layers — each shipp
   - Calls `library_changed(user.id)` after commit.
   - Returns both restored/updated `UserGameRead` entries plus undo status.
 - [ ] Frontend:
-  - After a manual merge succeeds on the Library page, show a dismissible post-merge banner/toast with an **Undo** button wired to `POST /api/library/merges/{merge_id}/undo`.
+  - In `GameDetailModal`, show reversible merges targeting the open game persistently alongside **Split / Unlink duplicate platform IDs** (and show the block when either exists) with an **Undo merge** button wired to `POST /api/library/merges/{merge_id}/undo`.
+  - After a manual merge succeeds on the Library page, show a lightweight toast pointing the user to the game's details or Settings (no ephemeral top-of-page banner).
   - Add a **Recent Merges** list in Settings displaying recent merges (names, date, source, undone badge) with an **Undo** button for reversible entries.
 - [ ] Security & privacy:
   - `snapshot_json` must never contain secrets, OAuth tokens, cookies, API keys, or binary blobs (no `platform_accounts` data is snapshotted).
@@ -269,3 +270,4 @@ All open questions resolved on 2026-12-30:
 | 2026-12-30 | Initial spec drafted covering Phase 1 (conflict friction), Phase 2 (split/unlink platform ref), and Phase 3 (merge history snapshot & undo) | spec-writer |
 | 2026-12-30 | Spec approved; recorded Phase 3 decisions (manual-only snapshotting, `LibraryMergeResponse` with `merge_id`, configurable retention pruning in Settings) | owner |
 | 2026-12-30 | Phase 3 implemented: `users.merge_history_retention_days` + `merge_history` table (`0083_merge_history.py`), manual merge snapshotting/pruning/undo endpoints, Library post-merge Undo banner, and Settings Recent Merges card | builder |
+| 2026-12-30 | Phase 3 refinement: move **Undo merge** out of the ephemeral top-of-page banner on `/library` into `GameDetailModal` persistently alongside **Split / Unlink duplicate platform IDs**; add optional `winner_game_id` filter to `GET /api/library/merges`; replace `/library` post-merge banner with a lightweight toast | builder |

@@ -126,10 +126,12 @@ export function mergeLibraryGames(payload: {
 
 export function getRecentMerges(opts?: {
   includeUndone?: boolean
+  winner_game_id?: number
   limit?: number
 }): Promise<MergeHistoryEntry[]> {
   const qs = new URLSearchParams()
   if (opts?.includeUndone) qs.set("include_undone", "true")
+  if (opts?.winner_game_id !== undefined) qs.set("winner_game_id", String(opts.winner_game_id))
   if (opts?.limit !== undefined) qs.set("limit", String(opts.limit))
   const suffix = qs.toString()
   return apiFetch<MergeHistoryEntry[]>(`/api/library/merges${suffix ? `?${suffix}` : ""}`)

@@ -111,6 +111,45 @@ class TestMergeHistoryAndUndoAPI:
         assert [r["id"] for r in resp_all.json()] == [m_undone.id, m_old.id]
         assert resp_all.json()[0]["can_undo"] is False
 
+    async def test_list_merges_filters_by_winner_game_id_and_respects_include_undone(self, client, db):
+        user = make_user(db)
+        other_user = make_user(db, steam_id="76561198000000099", name="Other")
+        now = datetime.now(timezone.utc)
+
+        m_target_active = MergeHistory(
+            user_id=user.id, winner_game_id=10, loser_game_id=11,
+            winner_name="Target", loser_name="Active Loser", merge_source="manual",
+            snapshot_json={}, created_at=now - timedelta(hours=2),
+        )
+        m_target_undone = MergeHistory(
+            user_id=user.id, winner_game_id=10, loser_game_id=12,
+            winner_name="Target", loser_name="Undone Loser", merge_source="manual",
+            snapshot_json={}, created_at=now - timedelta(hours=1),
+            undone_at=now - timedelta(minutes=30),
+        )
+        m_other_winner = MergeHistory(
+            user_id=user.id, winner_game_id=20, loser_game_id=21,
+            winner_name="Other Winner", loser_name="Other Loser", merge_source="manual",
+            snapshot_json={}, created_at=now,
+        )
+        m_other_user = MergeHistory(
+            user_id=other_user.id, winner_game_id=10, loser_game_id=31,
+            winner_name="Target", loser_name="Foreign Loser", merge_source="manual",
+            snapshot_json={}, created_at=now,
+        )
+        db.add_all([m_target_active, m_target_undone, m_other_winner, m_other_user])
+        db.commit()
+
+        # Filters to winner_game_id=10, excludes undone and other users by default
+        resp = await client.get("/api/library/merges?winner_game_id=10&include_undone=false")
+        assert resp.status_code == 200
+        assert [r["id"] for r in resp.json()] == [m_target_active.id]
+
+        # include_undone=true includes undone rows for winner_game_id=10, still user-scoped
+        resp_all = await client.get("/api/library/merges?winner_game_id=10&include_undone=true")
+        assert resp_all.status_code == 200
+        assert [r["id"] for r in resp_all.json()] == [m_target_undone.id, m_target_active.id]
+
     async def test_undo_endpoint_restores_both_entries_and_invalidates_cache(self, client, db):
         user = make_user(db)
         winner = make_game(db, name="Keep", steam_appid=None)

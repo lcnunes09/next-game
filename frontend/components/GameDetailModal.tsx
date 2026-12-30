@@ -17,8 +17,8 @@ import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreCol
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
-import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus } from "@/types"
-import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef } from "@/lib/api"
+import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus, MergeHistoryEntry } from "@/types"
+import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef, getRecentMerges, undoLibraryMerge, extractUndoErrorMessage } from "@/lib/api"
 import { toast } from "sonner"
 
 // Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
@@ -37,9 +37,10 @@ interface GameDetailModalProps {
   onUpdate?: (updated: UserGame) => void
   libraryGames?: UserGame[]
   onMerge?: (survivor: LibraryMergeResponse, loserName?: string) => void
+  onLibraryChanged?: () => void
 }
 
-export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate, libraryGames, onMerge }: GameDetailModalProps) {
+export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, onUpdate, libraryGames, onMerge, onLibraryChanged }: GameDetailModalProps) {
   const [game, setGame] = useState(userGame?.game || gameOnly)
   // isLibraryGame: a userGame object exists at all — true for a real
   // library entry AND for a catalog row the user doesn't own yet (the
@@ -89,6 +90,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [submittingAddSource, setSubmittingAddSource] = useState(false)
   const [showMergeDialog, setShowMergeDialog] = useState(false)
   const [platformRefs, setPlatformRefs] = useState<GamePlatformRef[]>([])
+  const [recentMerges, setRecentMerges] = useState<MergeHistoryEntry[]>([])
+  const [undoingMergeId, setUndoingMergeId] = useState<number | null>(null)
   const [pendingUnlinkRef, setPendingUnlinkRef] = useState<GamePlatformRef | null>(null)
   const [unlinkingRefId, setUnlinkingRefId] = useState<number | null>(null)
   const [hoverRating, setHoverRating] = useState(0)
@@ -165,6 +168,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   useEffect(() => {
     activeGameIdRef.current = open ? (game?.id ?? null) : null
     setPlatformRefs([])
+    setRecentMerges([])
     setPendingUnlinkRef(null)
     if (!open || !inLibrary || !game?.id) {
       return
@@ -173,10 +177,19 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     const gameId = game.id
     getGamePlatformRefs(gameId)
       .then((refs) => {
-        if (!cancelled) setPlatformRefs(refs ?? [])
+        if (!cancelled && activeGameIdRef.current === gameId) setPlatformRefs(refs ?? [])
       })
       .catch(() => {
-        if (!cancelled) setPlatformRefs([])
+        if (!cancelled && activeGameIdRef.current === gameId) setPlatformRefs([])
+      })
+    getRecentMerges({ winner_game_id: gameId, includeUndone: false, limit: 5 })
+      .then((rows) => {
+        if (!cancelled && activeGameIdRef.current === gameId) {
+          setRecentMerges(Array.isArray(rows) ? rows : [])
+        }
+      })
+      .catch(() => {
+        if (!cancelled && activeGameIdRef.current === gameId) setRecentMerges([])
       })
     return () => {
       cancelled = true
@@ -691,6 +704,38 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  async function handleUndoMerge(merge: MergeHistoryEntry) {
+    if (!game) return
+    const targetGameId = game.id
+    setUndoingMergeId(merge.id)
+    try {
+      const res = await undoLibraryMerge(merge.id)
+      if (activeGameIdRef.current === targetGameId) {
+        getGamePlatformRefs(targetGameId)
+          .then((refs) => {
+            if (activeGameIdRef.current === targetGameId) setPlatformRefs(refs ?? [])
+          })
+          .catch(() => {})
+        getRecentMerges({ winner_game_id: targetGameId, includeUndone: false, limit: 5 })
+          .then((rows) => {
+            if (activeGameIdRef.current === targetGameId) {
+              setRecentMerges(Array.isArray(rows) ? rows : [])
+            }
+          })
+          .catch(() => {})
+      }
+      onUpdate?.(res.winner)
+      onLibraryChanged?.()
+      toast.success(`Undid merge: restored "${res.restored.game.name}" and "${res.winner.game.name}"`)
+    } catch (err) {
+      toast.error(extractUndoErrorMessage(err))
+    } finally {
+      setUndoingMergeId(null)
+    }
+  }
+
+  const reversibleMerges = recentMerges.filter((m) => !m.undone_at && m.can_undo)
+
   const duplicatePlatformGroups = (() => {
     const byPlatform: Record<string, GamePlatformRef[]> = {}
     for (const ref of platformRefs) {
@@ -1118,38 +1163,71 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   </button>
                 </div>
               )}
-              {inLibrary && duplicatePlatformGroups.length > 0 && (
-                <div className="mt-2 rounded-lg border border-bg-border/80 bg-bg-elevated/50 px-3 py-2">
-                  <p className="text-2xs font-medium uppercase tracking-wide text-text-muted mb-1.5">
-                    Split / Unlink duplicate platform IDs
-                  </p>
-                  <div className="space-y-1.5">
-                    {duplicatePlatformGroups.map(([platform, refs]) => {
-                      const label = platformConfig(platform)?.label ?? platform
-                      return (
-                        <div key={platform} className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="text-text-secondary">{label}:</span>
-                          {refs.map((ref) => (
-                            <span
-                              key={ref.id}
-                              className="inline-flex items-center gap-1 rounded border border-bg-border bg-bg-card px-2 py-0.5 text-text-secondary"
-                            >
-                              <code className="font-mono text-2xs text-text-primary">{ref.platform_game_id}</code>
-                              <button
-                                type="button"
-                                onClick={() => setPendingUnlinkRef(ref)}
-                                disabled={unlinkingRefId === ref.id}
-                                aria-label={`Unlink ${ref.platform_game_id}`}
-                                className="ml-0.5 rounded text-2xs text-warning-400 hover:text-warning-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                              >
-                                Unlink
-                              </button>
-                            </span>
-                          ))}
+              {inLibrary && (reversibleMerges.length > 0 || duplicatePlatformGroups.length > 0) && (
+                <div className="mt-2 space-y-2.5 rounded-lg border border-bg-border/80 bg-bg-elevated/50 px-3 py-2">
+                  {reversibleMerges.length > 0 && (
+                    <div className="space-y-1.5">
+                      {reversibleMerges.map((merge) => (
+                        <div
+                          key={merge.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="text-text-secondary">
+                            Merged with{" "}
+                            <span className="font-medium text-text-primary">{merge.loser_name}</span>{" "}
+                            <span className="text-text-muted">({formatLocalDate(merge.created_at)})</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleUndoMerge(merge)}
+                            disabled={undoingMergeId === merge.id}
+                            className="inline-flex items-center gap-1 rounded border border-purple-500/40 bg-purple-500/10 px-2 py-0.5 text-2xs font-medium text-purple-300 hover:bg-purple-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {undoingMergeId === merge.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            Undo merge
+                          </button>
                         </div>
-                      )
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  )}
+                  {duplicatePlatformGroups.length > 0 && (
+                    <div>
+                      <p className="text-2xs font-medium uppercase tracking-wide text-text-muted mb-1.5">
+                        Split / Unlink duplicate platform IDs
+                      </p>
+                      <div className="space-y-1.5">
+                        {duplicatePlatformGroups.map(([platform, refs]) => {
+                          const label = platformConfig(platform)?.label ?? platform
+                          return (
+                            <div key={platform} className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="text-text-secondary">{label}:</span>
+                              {refs.map((ref) => (
+                                <span
+                                  key={ref.id}
+                                  className="inline-flex items-center gap-1 rounded border border-bg-border bg-bg-card px-2 py-0.5 text-text-secondary"
+                                >
+                                  <code className="font-mono text-2xs text-text-primary">{ref.platform_game_id}</code>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingUnlinkRef(ref)}
+                                    disabled={unlinkingRefId === ref.id}
+                                    aria-label={`Unlink ${ref.platform_game_id}`}
+                                    className="ml-0.5 rounded text-2xs text-warning-400 hover:text-warning-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    Unlink
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1450,6 +1528,19 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         currentGame={userGame}
         libraryGames={libraryGames}
         onMerged={(survivor, loserName) => {
+          const targetGameId = survivor.game.id
+          getGamePlatformRefs(targetGameId)
+            .then((refs) => {
+              if (activeGameIdRef.current === targetGameId) setPlatformRefs(refs ?? [])
+            })
+            .catch(() => {})
+          getRecentMerges({ winner_game_id: targetGameId, includeUndone: false, limit: 5 })
+            .then((rows) => {
+              if (activeGameIdRef.current === targetGameId) {
+                setRecentMerges(Array.isArray(rows) ? rows : [])
+              }
+            })
+            .catch(() => {})
           onMerge(survivor, loserName)
         }}
       />
