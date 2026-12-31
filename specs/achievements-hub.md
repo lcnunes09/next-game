@@ -185,3 +185,4 @@ All core requirements and architecture decisions are resolved. Minor implementat
 | Date | Change | Author |
 |---|---|---|
 | 2026-12-31 | Initial approved spec covering Phase 1 (migration `0084`, parsers, `/api/stats` rarity fix), Phase 2 (`/achievements` hub API/UI/assets), and Phase 3 (`GameDetailModal` 3-card strip & Base-vs-DLC drawer). Confirmed Alembic HEAD `0083`. | spec-writer |
+| 2026-12-31 | Phase 3 implemented: added `GET /api/achievements/game/{game_id}`, `GameAchievementDrawer`, and replaced flat Achievements bar in `GameDetailModal` with platform-native 3-card strip & collapsible Base-vs-DLC sets drawer (ready for review). | builder |

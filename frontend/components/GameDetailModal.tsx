@@ -2,7 +2,7 @@
 
 import { CoverImage } from "@/components/cards/CoverImage"
 import { useState, useEffect, useRef } from "react"
-import { AlertTriangle, Clock, Trophy, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
+import { AlertTriangle, Clock, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -10,15 +10,15 @@ import { DetailsPlaceholder } from "@/components/DetailsPlaceholder"
 import { liveDetailsState } from "@/lib/detailsState"
 import { ReviewForm } from "@/components/ReviewForm"
 import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
+import { GameAchievementDrawer } from "@/components/achievements/GameAchievementDrawer"
 import { InfoTooltip } from "@/components/InfoTooltip"
 import { MergeGameDialog } from "@/components/MergeGameDialog"
 import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreColors, displayIgdbRating, heroImageSrcs } from "@/lib/utils"
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
-import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus, MergeHistoryEntry } from "@/types"
-import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef, getRecentMerges, undoLibraryMerge, extractUndoErrorMessage } from "@/lib/api"
+import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus, MergeHistoryEntry, GameAchievementsDetailResponse } from "@/types"
+import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef, getRecentMerges, undoLibraryMerge, extractUndoErrorMessage, getGameAchievements } from "@/lib/api"
 import { toast } from "sonner"
 
 // Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
@@ -97,6 +97,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
   const [fieldsSaveState, setFieldsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
+  const [achievementDetail, setAchievementDetail] = useState<GameAchievementsDetailResponse | null>(null)
+  const [loadingAchievements, setLoadingAchievements] = useState(false)
 
   // Status/rating/favorite auto-save (see the debounced effect below) needs
   // to know what's already persisted, so it can skip a no-op save and so
@@ -194,11 +196,31 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     setPlatformRefs([])
     setRecentMerges([])
     setPendingUnlinkRef(null)
+    setAchievementDetail(null)
     if (!open || !inLibrary || !game?.id) {
+      setLoadingAchievements(false)
       return
     }
+    const targetGameId = game.id
     let cancelled = false
-    refreshMergeAndRefData(game.id, { isCancelled: () => cancelled, clearOnError: true })
+    refreshMergeAndRefData(targetGameId, { isCancelled: () => cancelled, clearOnError: true })
+    setLoadingAchievements(true)
+    getGameAchievements(targetGameId)
+      .then((res) => {
+        if (!cancelled && activeGameIdRef.current === targetGameId) {
+          setAchievementDetail(res)
+        }
+      })
+      .catch(() => {
+        if (!cancelled && activeGameIdRef.current === targetGameId) {
+          setAchievementDetail(null)
+        }
+      })
+      .finally(() => {
+        if (!cancelled && activeGameIdRef.current === targetGameId) {
+          setLoadingAchievements(false)
+        }
+      })
     return () => {
       cancelled = true
     }
@@ -368,11 +390,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   }, [game?.id])
 
   if (!game) return null
-
-  const achievementPct =
-    userGame && userGame.achievement_count > 0
-      ? Math.round((userGame.achievement_unlocked / userGame.achievement_count) * 100)
-      : 0
 
   // Which pill to mark "playing here". A user-set is_current always wins —
   // it exists specifically because a manually recorded copy has no
@@ -930,20 +947,12 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
           )}
 
           {/* Achievements - Library only */}
-          {inLibrary && userGame && userGame.achievement_count > 0 && (
-            <div className="mb-4 rounded-lg bg-bg-elevated p-3">
-              <div className="flex items-center justify-between mb-2 text-sm">
-                <span className="flex items-center gap-1.5 text-text-secondary">
-                  <Trophy className="h-3.5 w-3.5 text-warning-500" />
-                  Achievements
-                </span>
-                <span className="text-text-primary font-medium">
-                  {userGame.achievement_unlocked}/{userGame.achievement_count}
-                  <span className="text-text-muted ml-1">({achievementPct}%)</span>
-                </span>
-              </div>
-              <Progress value={achievementPct} color={achievementPct === 100 ? "success" : "purple"} aria-label={`Achievement completion: ${achievementPct}%`} />
-            </div>
+          {inLibrary && userGame && (
+            <GameAchievementDrawer
+              key={achievementDetail?.game_id ?? game.id}
+              detail={achievementDetail}
+              loading={loadingAchievements && userGame.achievement_count > 0}
+            />
           )}
 
           {/* Ownership — Library only. One pill per platform this entry is

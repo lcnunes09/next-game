@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 import platforms
@@ -22,8 +22,12 @@ from schemas import (
     AchievementGameCard,
     AchievementHighlight,
     AchievementHighlights,
+    AchievementRowDetail,
+    AchievementSetGroup,
     AchievementsHubResponse,
     AchievementSummaries,
+    GameAchievementPlatformDetail,
+    GameAchievementsDetailResponse,
     PlayStationAchievementSummary,
     SteamAchievementSummary,
     XboxAchievementSummary,
@@ -341,4 +345,269 @@ def get_achievements_hub(
         total_games=total_games,
         page=page,
         page_size=page_size,
+    )
+
+
+def _parse_iso_utc(raw: object) -> Optional[datetime]:
+    if isinstance(raw, datetime):
+        return _as_utc(raw)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return _as_utc(dt)
+    except ValueError:
+        return None
+
+
+def _row_to_detail(ach: UserGameAchievement) -> AchievementRowDetail:
+    return AchievementRowDetail(
+        id=ach.id,
+        external_key=ach.external_key,
+        name=ach.name or ach.external_key,
+        description=ach.description,
+        unlocked=bool(ach.unlocked),
+        unlocked_at=_as_utc(ach.unlocked_at),
+        trophy_type=ach.trophy_type,
+        trophy_group_id=ach.trophy_group_id,
+        rarity_pct=ach.rarity_pct,
+        points=ach.points,
+        is_rare=ach.is_rare,
+        is_base_game=ach.is_base_game,
+        set_id=ach.set_id,
+        set_name=ach.set_name,
+        icon_url=ach.icon_url,
+    )
+
+
+def _sort_achievement_rows(rows: list[AchievementRowDetail]) -> list[AchievementRowDetail]:
+    epoch_min = datetime.min.replace(tzinfo=timezone.utc)
+    return sorted(
+        rows,
+        key=lambda r: (
+            not r.unlocked,
+            -(r.unlocked_at.timestamp() if r.unlocked_at is not None else epoch_min.timestamp()),
+            r.name.lower(),
+        ),
+    )
+
+
+@router.get("/game/{game_id}", response_model=GameAchievementsDetailResponse)
+def get_game_achievements(
+    game_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> GameAchievementsDetailResponse:
+    """Return platform-native achievement summary and grouped Base/DLC sets for one game."""
+    ug = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
+        .first()
+    )
+    if ug is None:
+        raise HTTPException(status_code=404, detail="Game not found in library")
+
+    sources = (
+        db.query(UserGameSource)
+        .filter(UserGameSource.user_game_id == ug.id)
+        .order_by(UserGameSource.id.asc())
+        .all()
+    )
+
+    source_ids = [s.id for s in sources]
+    achs_by_source: dict[int, list[UserGameAchievement]] = defaultdict(list)
+    if source_ids:
+        for ach in (
+            db.query(UserGameAchievement)
+            .filter(UserGameAchievement.user_game_source_id.in_(source_ids))
+            .all()
+        ):
+            achs_by_source[ach.user_game_source_id].append(ach)
+
+    platform_details: list[GameAchievementPlatformDetail] = []
+    has_switch = False
+    has_non_switch_platform = False
+
+    for src in sources:
+        if src.platform == platforms.SWITCH:
+            has_switch = True
+            continue
+        canon = _canonical_platform(src.platform)
+        if canon is None:
+            continue
+        has_non_switch_platform = True
+
+        extra = src.platform_extra if isinstance(src.platform_extra, dict) else {}
+        achs = achs_by_source.get(src.id, [])
+        has_counts = (src.achievements_total or 0) > 0 or (src.achievements_unlocked or 0) > 0
+        has_extra = bool(
+            extra.get("earned_tiers")
+            or extra.get("defined_tiers")
+            or extra.get("mythic_unlocked")
+        )
+        if not has_counts and not has_extra and not achs:
+            continue
+
+        detail_rows = _sort_achievement_rows([_row_to_detail(a) for a in achs])
+        unlocked_rows = [r for r in detail_rows if r.unlocked]
+
+        ach_unlocked = src.achievements_unlocked or len(unlocked_rows)
+        ach_total = src.achievements_total or len(detail_rows)
+        if src.completion_pct is not None:
+            completion_pct = round(float(src.completion_pct), 1)
+        elif ach_total > 0:
+            completion_pct = round((ach_unlocked / ach_total) * 100.0, 1)
+        else:
+            completion_pct = 0.0
+
+        plat = gold = silver = bronze = 0
+        mythic_unlocked = False
+        mythic_unlocked_at: Optional[datetime] = None
+
+        if canon == "playstation":
+            tiers = extra.get("earned_tiers") if isinstance(extra.get("earned_tiers"), dict) else {}
+            if tiers:
+                plat = _tier_int(tiers, "platinum")
+                gold = _tier_int(tiers, "gold")
+                silver = _tier_int(tiers, "silver")
+                bronze = _tier_int(tiers, "bronze")
+            else:
+                for r in unlocked_rows:
+                    t = (r.trophy_type or "").lower()
+                    if t == "platinum":
+                        plat += 1
+                    elif t == "gold":
+                        gold += 1
+                    elif t == "silver":
+                        silver += 1
+                    elif t == "bronze":
+                        bronze += 1
+        elif canon == "xbox":
+            mythic_unlocked = bool(extra.get("mythic_unlocked"))
+            mythic_unlocked_at = _parse_iso_utc(extra.get("mythic_unlocked_at"))
+
+        rare_count = sum(1 for r in unlocked_rows if r.is_rare is True)
+
+        has_set_grouping = any(
+            (r.is_base_game is not None) or bool(r.set_id) or bool(r.trophy_group_id)
+            for r in detail_rows
+        )
+        group_names = extra.get("trophy_groups") if isinstance(extra.get("trophy_groups"), dict) else {}
+
+        base_unlocked = base_total = dlc_unlocked = dlc_total = 0
+        dlc_sets_count = dlc_sets_done = 0
+        sets: list[AchievementSetGroup] = []
+
+        if has_set_grouping:
+            grouped: dict[str, list[AchievementRowDetail]] = defaultdict(list)
+            group_is_base: dict[str, bool] = {}
+            group_label: dict[str, str] = {}
+
+            for r in detail_rows:
+                raw_gid = r.set_id or r.trophy_group_id
+                if r.is_base_game is not None:
+                    is_base = r.is_base_game
+                else:
+                    is_base = raw_gid == "default"
+
+                key = raw_gid or ("base" if is_base else "dlc")
+                grouped[key].append(r)
+                group_is_base[key] = is_base
+                if key not in group_label:
+                    if r.set_name:
+                        group_label[key] = r.set_name
+                    elif isinstance(group_names.get(key), str) and group_names[key].strip():
+                        group_label[key] = group_names[key].strip()
+                    elif is_base:
+                        group_label[key] = "Base Game"
+                    else:
+                        group_label[key] = f"DLC Set {key}" if key != "dlc" else "DLC Set"
+
+            for key, items in grouped.items():
+                is_base = group_is_base[key]
+                g_unlocked = sum(1 for item in items if item.unlocked)
+                g_total = len(items)
+                g_pct = round((g_unlocked / g_total) * 100.0, 1) if g_total > 0 else 0.0
+                if is_base:
+                    base_unlocked += g_unlocked
+                    base_total += g_total
+                else:
+                    dlc_unlocked += g_unlocked
+                    dlc_total += g_total
+                    dlc_sets_count += 1
+                    if g_total > 0 and g_unlocked == g_total:
+                        dlc_sets_done += 1
+                sets.append(
+                    AchievementSetGroup(
+                        set_id=key,
+                        set_name=group_label[key],
+                        is_base_game=is_base,
+                        unlocked=g_unlocked,
+                        total=g_total,
+                        completion_pct=g_pct,
+                        achievements=items,
+                    )
+                )
+
+            sets.sort(key=lambda s: (not s.is_base_game, s.set_id))
+
+        base_100 = (
+            (canon == "xbox" and mythic_unlocked)
+            or (base_total > 0 and base_unlocked == base_total)
+            or (base_total == 0 and ach_total > 0 and ach_unlocked == ach_total)
+        )
+
+        dated_unlocked = [r for r in unlocked_rows if r.unlocked_at is not None]
+        latest_ach = (
+            max(dated_unlocked, key=lambda r: r.unlocked_at or datetime.min.replace(tzinfo=timezone.utc))
+            if dated_unlocked
+            else None
+        )
+        rare_unlocked = [r for r in unlocked_rows if r.rarity_pct is not None]
+        rarest_ach = (
+            min(rare_unlocked, key=lambda r: float(r.rarity_pct) if r.rarity_pct is not None else 101.0)
+            if rare_unlocked
+            else None
+        )
+
+        platform_details.append(
+            GameAchievementPlatformDetail(
+                source_id=src.id,
+                platform=canon,
+                console_platform=src.platform if canon == "playstation" else None,
+                achievements_unlocked=ach_unlocked,
+                achievements_total=ach_total,
+                completion_pct=completion_pct,
+                points_earned=src.points_earned,
+                points_total=src.points_total,
+                mythic_unlocked=mythic_unlocked,
+                mythic_unlocked_at=mythic_unlocked_at,
+                platinum=plat,
+                gold=gold,
+                silver=silver,
+                bronze=bronze,
+                rare_count=rare_count,
+                base_unlocked=base_unlocked,
+                base_total=base_total,
+                dlc_unlocked=dlc_unlocked,
+                dlc_total=dlc_total,
+                dlc_sets_count=dlc_sets_count,
+                dlc_sets_done=dlc_sets_done,
+                base_100=base_100,
+                latest_achievement=latest_ach,
+                rarest_achievement=rarest_ach,
+                has_set_grouping=has_set_grouping,
+                sets=sets,
+                achievements=detail_rows,
+            )
+        )
+
+    has_system = len(platform_details) > 0
+    is_switch_only = (not has_system) and has_switch and (not has_non_switch_platform)
+
+    return GameAchievementsDetailResponse(
+        game_id=game_id,
+        has_achievement_system=has_system,
+        is_switch_only=is_switch_only,
+        platforms=platform_details,
     )

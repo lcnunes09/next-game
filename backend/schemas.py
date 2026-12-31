@@ -1275,3 +1275,70 @@ class AchievementsHubResponse(BaseModel):
     total_games: int
     page: int
     page_size: int
+
+
+# ── Per-game Achievement Detail (specs/achievements-hub.md Phase 3) ─────
+
+class AchievementRowDetail(BaseModel):
+    id: int
+    external_key: str
+    name: str
+    description: Optional[str] = None
+    unlocked: bool = False
+    unlocked_at: Optional[datetime] = None
+    trophy_type: Optional[str] = None
+    trophy_group_id: Optional[str] = None
+    rarity_pct: Optional[float] = None
+    points: Optional[int] = None
+    is_rare: Optional[bool] = None
+    is_base_game: Optional[bool] = None
+    set_id: Optional[str] = None
+    set_name: Optional[str] = None
+    icon_url: Optional[str] = None
+
+
+class AchievementSetGroup(BaseModel):
+    set_id: str
+    set_name: str
+    is_base_game: bool = True
+    unlocked: int = 0
+    total: int = 0
+    completion_pct: float = 0.0
+    achievements: List[AchievementRowDetail]
+
+
+class GameAchievementPlatformDetail(BaseModel):
+    source_id: int
+    platform: Literal["playstation", "xbox", "steam"]
+    console_platform: Optional[str] = None
+    achievements_unlocked: int = 0
+    achievements_total: int = 0
+    completion_pct: float = 0.0
+    points_earned: Optional[int] = None
+    points_total: Optional[int] = None
+    mythic_unlocked: bool = False
+    mythic_unlocked_at: Optional[datetime] = None
+    platinum: int = 0
+    gold: int = 0
+    silver: int = 0
+    bronze: int = 0
+    rare_count: int = 0
+    base_unlocked: int = 0
+    base_total: int = 0
+    dlc_unlocked: int = 0
+    dlc_total: int = 0
+    dlc_sets_count: int = 0
+    dlc_sets_done: int = 0
+    base_100: bool = False
+    latest_achievement: Optional[AchievementRowDetail] = None
+    rarest_achievement: Optional[AchievementRowDetail] = None
+    has_set_grouping: bool = False
+    sets: List[AchievementSetGroup] = []
+    achievements: List[AchievementRowDetail] = []
+
+
+class GameAchievementsDetailResponse(BaseModel):
+    game_id: int
+    has_achievement_system: bool
+    is_switch_only: bool = False
+    platforms: List[GameAchievementPlatformDetail] = []
