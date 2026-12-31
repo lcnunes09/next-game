@@ -9,7 +9,7 @@ from sqlalchemy import func, case, and_, cast, Float, extract
 
 from database import get_db
 from api.deps import current_user
-from models import User, UserGame, Game
+from models import User, UserGame, Game, UserGameAchievement, UserGameSource
 from schemas import LibraryStats, PlayedGameEntry, PatternsRead
 from services import activity
 from services.patterns import build_patterns
@@ -17,7 +17,7 @@ from services.patterns import build_patterns
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_CACHE_KEY_PREFIX = "stats:v7:"  # v7: active_count + active_window_days
+_CACHE_KEY_PREFIX = "stats:v8:"  # v8: avg_rarity_score from real achievement rarity_pct
 _STATS_TTL = 300  # 5 minutes
 # Bump the version whenever PatternsRead's shape changes — a stale cached
 # payload would otherwise fail response validation for up to _STATS_TTL.
@@ -145,10 +145,20 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
                 else_=None,
             )
         ).label("avg_completion_pct"),
-        func.avg(
-            case((UserGame.achievement_count > 0, UserGame.achievement_score), else_=None)
-        ).label("avg_rarity"),
     ).filter(UserGame.user_id == user.id, UserGame.hidden.is_(False)).first()
+
+    avg_rarity = (
+        db.query(func.avg(UserGameAchievement.rarity_pct))
+        .join(UserGameSource, UserGameAchievement.user_game_source_id == UserGameSource.id)
+        .join(UserGame, UserGameSource.user_game_id == UserGame.id)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
+            UserGameAchievement.unlocked.is_(True),
+            UserGameAchievement.rarity_pct.isnot(None),
+        )
+        .scalar()
+    )
 
     # ── First played year ─────────────────────────────────────────────────────
     oldest = (
@@ -270,7 +280,7 @@ def get_stats(user: User = Depends(current_user), db: Session = Depends(get_db))
         games_with_achievements=agg.games_with_ach or 0,
         games_no_achievement_system=agg.games_no_ach_system or 0,
         avg_achievement_completion=round(float(agg.avg_completion_pct or 0), 1),
-        avg_rarity_score=round(float(agg.avg_rarity or 0), 1),
+        avg_rarity_score=round(float(avg_rarity or 0), 1),
         top_played=top_played,
         top_played_this_year=top_played_this_year,
         top_genres=top_genres,
