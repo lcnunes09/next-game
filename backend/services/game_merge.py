@@ -252,17 +252,21 @@ def prune_expired_merge_history(db: Session, user_id: int, retention_days: int) 
     return deleted
 
 
-def merge_and_record(
+def merge_and_record_for_users(
     db: Session,
-    user_id: int,
+    user_retention_days: dict[int, int],
     loser: Game,
     winner: Game,
-    merge_source: str = "manual",
-    retention_days: int = 90,
-) -> tuple[Game, MergeHistory]:
-    """Prune expired history, snapshot `loser` and deltas, merge, and store
-    a `MergeHistory` row inside the caller's database transaction."""
-    prune_expired_merge_history(db, user_id, retention_days)
+    merge_source: str = "auto",
+) -> tuple[Game, list[MergeHistory]]:
+    """Prune expired history for each user, snapshot `loser` and deltas once,
+    merge, and store a `MergeHistory` row per user inside the caller's
+    database transaction."""
+    if not user_retention_days or loser.id == winner.id:
+        return merge(db, loser=loser, winner=winner), []
+
+    for user_id, retention_days in user_retention_days.items():
+        prune_expired_merge_history(db, user_id, retention_days)
 
     loser_id = loser.id
     winner_id = winner.id
@@ -287,19 +291,43 @@ def merge_and_record(
 
     survivor = merge(db, loser=loser, winner=winner, _snapshot=snapshot)
 
-    history = MergeHistory(
-        user_id=user_id,
-        winner_game_id=winner_id,
-        loser_game_id=loser_id,
-        winner_name=winner_name,
-        loser_name=loser_name,
-        merge_source=merge_source,
-        snapshot_json=snapshot,
-        created_at=datetime.now(timezone.utc),
-    )
-    db.add(history)
+    now = datetime.now(timezone.utc)
+    histories: list[MergeHistory] = []
+    for user_id in user_retention_days:
+        history = MergeHistory(
+            user_id=user_id,
+            winner_game_id=winner_id,
+            loser_game_id=loser_id,
+            winner_name=winner_name,
+            loser_name=loser_name,
+            merge_source=merge_source,
+            snapshot_json=snapshot,
+            created_at=now,
+        )
+        db.add(history)
+        histories.append(history)
     db.flush()
-    return survivor, history
+    return survivor, histories
+
+
+def merge_and_record(
+    db: Session,
+    user_id: int,
+    loser: Game,
+    winner: Game,
+    merge_source: str = "manual",
+    retention_days: int = 90,
+) -> tuple[Game, MergeHistory]:
+    """Prune expired history, snapshot `loser` and deltas, merge, and store
+    a `MergeHistory` row inside the caller's database transaction."""
+    survivor, histories = merge_and_record_for_users(
+        db,
+        {user_id: retention_days},
+        loser=loser,
+        winner=winner,
+        merge_source=merge_source,
+    )
+    return survivor, histories[0]
 
 
 def _merge_platform_refs(

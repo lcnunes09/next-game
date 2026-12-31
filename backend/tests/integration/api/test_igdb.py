@@ -966,6 +966,174 @@ class TestEnrichmentMergesEditionsViaVersionParent:
 
 
 @pytest.mark.asyncio
+class TestAutoMergeHistorySnapshot:
+    """Automatic merges in `_apply_igdb_match` snapshot into `merge_history`
+    with `merge_source="auto"` for every owning user."""
+
+    async def _owned_game(self, db, user, name, *, platform, platform_id, steam_appid=None, **kwargs):
+        from models import Game, GamePlatformRef, UserGame
+        from services import library_rollup
+
+        game = Game(name=name, steam_appid=steam_appid, **kwargs)
+        db.add(game)
+        db.flush()
+        db.add(GamePlatformRef(game_id=game.id, platform=platform, platform_game_id=platform_id))
+        entry = UserGame(user_id=user.id, game_id=game.id)
+        db.add(entry)
+        db.flush()
+        library_rollup.upsert_source(
+            db, entry, platform, platform_game_id=platform_id, playtime_minutes=60,
+        )
+        db.commit()
+        return game
+
+    async def test_auto_merge_records_history_and_can_be_undone(self, db: Session):
+        import platforms
+        from api.igdb import enrich_game
+        from models import Game, MergeHistory, UserGame, UserGameSource
+        from services import game_merge
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        edition = await self._owned_game(
+            db, user, "Example Game: Deluxe Edition",
+            platform=platforms.STEAM, platform_id="111", steam_appid=111,
+            igdb_id=222, igdb_version_parent=100,
+        )
+        edition_id = edition.id
+        base = await self._owned_game(
+            db, user, "Example Game", platform=platforms.PLAYSTATION, platform_id="abc",
+        )
+        base_id = base.id
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=None):
+            with patch("api.igdb.search_igdb_candidates", return_value=[{
+                "id": 100, "name": "Example Game", "genres": [{"name": "Adventure"}],
+            }]):
+                await enrich_game(base, db)
+
+        assert db.query(Game).count() == 1
+        assert db.query(UserGame).count() == 1
+
+        records = db.query(MergeHistory).filter_by(user_id=user.id).all()
+        assert len(records) == 1
+        record = records[0]
+        assert record.merge_source == "auto"
+        assert record.winner_game_id == edition_id
+        assert record.loser_game_id == base_id
+        assert record.winner_name == "Example Game: Deluxe Edition"
+        assert record.loser_name == "Example Game"
+        assert record.undone_at is None
+        assert record.snapshot_json is not None
+
+        undo_result = game_merge.undo_merge(db, user.id, record.id)
+        db.commit()
+
+        assert undo_result.undone_at is not None
+        assert db.query(Game).count() == 2
+        assert db.query(UserGame).count() == 2
+        restored_sources = {
+            (s.platform, s.platform_game_id)
+            for s in db.query(UserGameSource).all()
+        }
+        assert restored_sources == {(platforms.STEAM, "111"), (platforms.PLAYSTATION, "abc")}
+        db.refresh(record)
+        assert record.undone_at is not None
+
+    async def test_auto_merge_prunes_expired_history_for_owner(self, db: Session):
+        from datetime import timedelta
+        import platforms
+        from api.igdb import enrich_game
+        from models import MergeHistory
+        from tests.conftest import make_game, make_user
+
+        user = make_user(db)
+        user.merge_history_retention_days = 30
+        db.commit()
+
+        now = datetime.now(timezone.utc)
+        expired = MergeHistory(
+            user_id=user.id,
+            winner_game_id=9001,
+            loser_game_id=9002,
+            winner_name="Old Winner",
+            loser_name="Old Loser",
+            merge_source="auto",
+            snapshot_json={"loser_game": {"name": "Old Loser"}},
+            created_at=now - timedelta(days=45),
+        )
+        fresh = MergeHistory(
+            user_id=user.id,
+            winner_game_id=9003,
+            loser_game_id=9004,
+            winner_name="Fresh Winner",
+            loser_name="Fresh Loser",
+            merge_source="manual",
+            snapshot_json={"loser_game": {"name": "Fresh Loser"}},
+            created_at=now - timedelta(days=5),
+        )
+        db.add_all([expired, fresh])
+        db.commit()
+        expired_id, fresh_id = expired.id, fresh.id
+
+        make_game(db, steam_appid=None, name="Hades", igdb_id=113112)
+        owned = await self._owned_game(
+            db, user, "Hades",
+            platform=platforms.STEAM, platform_id="1145360", steam_appid=1145360,
+        )
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=113112):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 113112, "name": "Hades"}):
+                await enrich_game(owned, db)
+
+        remaining_ids = {r.id for r in db.query(MergeHistory).filter_by(user_id=user.id).all()}
+        assert expired_id not in remaining_ids
+        assert fresh_id in remaining_ids
+        assert len(remaining_ids) == 2
+
+    async def test_catalog_only_auto_merge_creates_no_history_row(self, db: Session):
+        from api.igdb import enrich_game
+        from models import Game, MergeHistory
+        from tests.conftest import make_game
+
+        make_game(db, steam_appid=None, name="Catalog Winner", igdb_id=55555)
+        loser = make_game(db, steam_appid=77777, name="Catalog Loser", igdb_id=None)
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=55555):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 55555, "name": "Catalog Winner"}):
+                await enrich_game(loser, db)
+
+        assert db.query(Game).count() == 1
+        assert db.query(MergeHistory).count() == 0
+
+    async def test_blocked_conflict_creates_no_history_row(self, db: Session):
+        import platforms
+        from api.igdb import enrich_game
+        from models import Game, MergeHistory
+        from tests.conftest import make_user
+
+        user = make_user(db)
+        definitive = await self._owned_game(
+            db, user, "Ori and the Blind Forest: Definitive Edition",
+            platform=platforms.STEAM, platform_id="387290", steam_appid=387290,
+        )
+        definitive.igdb_id = 19456
+        db.commit()
+        base = await self._owned_game(
+            db, user, "Ori and the Blind Forest",
+            platform=platforms.STEAM, platform_id="261570", steam_appid=261570,
+        )
+
+        with patch("api.igdb.find_igdb_id_by_steam", return_value=19456):
+            with patch("api.igdb.fetch_igdb_game", return_value={"id": 19456, "name": "Ori"}):
+                await enrich_game(base, db)
+
+        assert db.query(Game).count() == 2
+        assert base.igdb_match_method == "conflict"
+        assert db.query(MergeHistory).count() == 0
+
+
+@pytest.mark.asyncio
 class TestEnrichGameEndpoint:
     async def test_enriches_game_successfully(self, client: AsyncClient, db: Session):
         from tests.conftest import make_game
