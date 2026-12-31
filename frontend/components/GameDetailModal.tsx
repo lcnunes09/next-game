@@ -952,6 +952,26 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               key={achievementDetail?.game_id ?? game.id}
               detail={achievementDetail}
               loading={loadingAchievements && userGame.achievement_count > 0}
+              onLibraryChanged={onLibraryChanged}
+              onMythicChange={(updated) => {
+                setAchievementDetail((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        platforms: prev.platforms.map((p) =>
+                          p.platform === "xbox"
+                            ? {
+                                ...p,
+                                mythic_unlocked: updated.mythic_unlocked,
+                                mythic_manual: updated.mythic_manual,
+                                mythic_unlocked_at: updated.mythic_unlocked_at,
+                              }
+                            : p,
+                        ),
+                      }
+                    : prev,
+                )
+              }}
             />
           )}
 

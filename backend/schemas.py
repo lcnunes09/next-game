@@ -1317,6 +1317,7 @@ class GameAchievementPlatformDetail(BaseModel):
     points_earned: Optional[int] = None
     points_total: Optional[int] = None
     mythic_unlocked: bool = False
+    mythic_manual: Optional[bool] = None
     mythic_unlocked_at: Optional[datetime] = None
     platinum: int = 0
     gold: int = 0
@@ -1342,3 +1343,14 @@ class GameAchievementsDetailResponse(BaseModel):
     has_achievement_system: bool
     is_switch_only: bool = False
     platforms: List[GameAchievementPlatformDetail] = []
+
+
+class XboxMythicUpdate(BaseModel):
+    mythic_unlocked: Optional[StrictBool] = None
+
+
+class XboxMythicResponse(BaseModel):
+    game_id: int
+    mythic_unlocked: bool
+    mythic_manual: Optional[bool] = None
+    mythic_unlocked_at: Optional[datetime] = None

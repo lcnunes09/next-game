@@ -2,12 +2,15 @@
 
 import { useMemo, useState } from "react"
 import { ChevronDown, ChevronRight, Lock, Trophy } from "lucide-react"
+import { toast } from "sonner"
+import { ApiError, setXboxMythicStatus } from "@/lib/api"
 import { cn, formatLocalDate } from "@/lib/utils"
 import type {
   AchievementRowDetail,
   GameAchievementPlatformDetail,
   GameAchievementsDetailResponse,
   HubPlatform,
+  XboxMythicResponse,
 } from "@/types"
 import { AchievementEmblem } from "./AchievementEmblem"
 
@@ -16,6 +19,8 @@ type FlatFilter = "all" | "unlocked" | "locked"
 interface GameAchievementDrawerProps {
   detail: GameAchievementsDetailResponse | null
   loading?: boolean
+  onMythicChange?: (updated: XboxMythicResponse) => void
+  onLibraryChanged?: () => void
 }
 
 const PLATFORM_LABELS: Record<HubPlatform, string> = {
@@ -28,13 +33,20 @@ function formatPct(value: number): string {
   return Number.isInteger(value) ? `${value}%` : `${value.toFixed(1)}%`
 }
 
-export function GameAchievementDrawer({ detail, loading = false }: GameAchievementDrawerProps) {
+export function GameAchievementDrawer({
+  detail,
+  loading = false,
+  onMythicChange,
+  onLibraryChanged,
+}: GameAchievementDrawerProps) {
   const [selectedSourceId, setSelectedSourceId] = useState<number | null>(
     () => detail?.platforms[0]?.source_id ?? null,
   )
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [openSets, setOpenSets] = useState<Record<string, boolean>>({})
   const [flatFilter, setFlatFilter] = useState<FlatFilter>("all")
+  const [savingMythic, setSavingMythic] = useState(false)
+  const [mythicOverride, setMythicOverride] = useState<XboxMythicResponse | null>(null)
 
   const activePlatform: GameAchievementPlatformDetail | null = useMemo(() => {
     if (!detail || detail.platforms.length === 0) return null
@@ -74,6 +86,34 @@ export function GameAchievementDrawer({ detail, loading = false }: GameAchieveme
   const hasGroupedSets = activePlatform.has_set_grouping && activePlatform.sets.length > 0
   const remainingBase = Math.max(0, activePlatform.base_total - activePlatform.base_unlocked)
   const steamHighlight = activePlatform.rarest_achievement ?? activePlatform.latest_achievement
+  const effectiveMythicUnlocked =
+    activePlatform.platform === "xbox" && mythicOverride
+      ? mythicOverride.mythic_unlocked
+      : activePlatform.mythic_unlocked
+  const effectiveMythicUnlockedAt =
+    activePlatform.platform === "xbox" && mythicOverride
+      ? mythicOverride.mythic_unlocked_at
+      : activePlatform.mythic_unlocked_at
+
+  async function handleToggleMythic() {
+    if (!detail || savingMythic) return
+    const nextValue = !effectiveMythicUnlocked
+    setSavingMythic(true)
+    try {
+      const updated = await setXboxMythicStatus(detail.game_id, nextValue)
+      setMythicOverride(updated)
+      onMythicChange?.(updated)
+      onLibraryChanged?.()
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? `Couldn't update Mythic status (${err.status})`
+          : "Couldn't update Mythic status"
+      toast.error(message)
+    } finally {
+      setSavingMythic(false)
+    }
+  }
 
   const filteredFlatRows = activePlatform.achievements.filter((row) => {
     if (flatFilter === "unlocked") return row.unlocked
@@ -125,7 +165,7 @@ export function GameAchievementDrawer({ detail, loading = false }: GameAchieveme
             <div
               className={cn(
                 "flex items-center gap-3 rounded-lg border px-3 py-2.5",
-                activePlatform.mythic_unlocked
+                effectiveMythicUnlocked
                   ? "border-green-400/70 bg-green-500/10 shadow-green-glow"
                   : "border-bg-border bg-bg-elevated",
               )}
@@ -133,18 +173,18 @@ export function GameAchievementDrawer({ detail, loading = false }: GameAchieveme
               <AchievementEmblem
                 name="xbox-mythic"
                 size={32}
-                className={cn(!activePlatform.mythic_unlocked && "opacity-40 grayscale")}
+                className={cn(!effectiveMythicUnlocked && "opacity-40 grayscale")}
               />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-2xs font-medium uppercase tracking-wide text-text-muted">
                   Mythic Achievement
                 </p>
-                {activePlatform.mythic_unlocked ? (
+                {effectiveMythicUnlocked ? (
                   <>
                     <p className="text-sm font-semibold text-green-300">Unlocked</p>
-                    {activePlatform.mythic_unlocked_at && (
+                    {effectiveMythicUnlockedAt && (
                       <p className="text-2xs text-text-muted">
-                        {formatLocalDate(activePlatform.mythic_unlocked_at)}
+                        {formatLocalDate(effectiveMythicUnlockedAt)}
                       </p>
                     )}
                   </>
@@ -155,6 +195,20 @@ export function GameAchievementDrawer({ detail, loading = false }: GameAchieveme
                       : `${Math.max(0, activePlatform.achievements_total - activePlatform.achievements_unlocked)} remaining`}
                   </p>
                 )}
+                <button
+                  type="button"
+                  disabled={savingMythic}
+                  onClick={() => {
+                    void handleToggleMythic()
+                  }}
+                  className="mt-1 inline-flex items-center rounded border border-bg-border bg-bg-card px-1.5 py-0.5 text-2xs font-medium text-text-secondary transition-colors hover:border-green-400/50 hover:text-text-primary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-400"
+                >
+                  {savingMythic
+                    ? "Saving…"
+                    : effectiveMythicUnlocked
+                      ? "Remove Mythic"
+                      : "Mark Mythic"}
+                </button>
               </div>
             </div>
 

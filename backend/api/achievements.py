@@ -31,7 +31,11 @@ from schemas import (
     PlayStationAchievementSummary,
     SteamAchievementSummary,
     XboxAchievementSummary,
+    XboxMythicResponse,
+    XboxMythicUpdate,
 )
+from services.library_cache import library_changed
+from services.xbox_sync import is_xbox_mythic_auto, is_xbox_mythic_source
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -233,7 +237,14 @@ def get_achievements_hub(
             )
 
         elif canon == "xbox":
-            mythic_unlocked = bool(extra.get("mythic_unlocked"))
+            mythic_unlocked = is_xbox_mythic_source(
+                extra,
+                completion_pct=src.completion_pct,
+                achievements_unlocked=ach_unlocked,
+                achievements_total=ach_total,
+                gamerscore=src.points_earned,
+                gamerscore_total=src.points_total,
+            )
             if mythic_unlocked:
                 xb_summary.mythic_count += 1
             xb_summary.total_gamerscore += int(src.points_earned or 0)
@@ -462,6 +473,7 @@ def get_game_achievements(
 
         plat = gold = silver = bronze = 0
         mythic_unlocked = False
+        mythic_manual: Optional[bool] = None
         mythic_unlocked_at: Optional[datetime] = None
 
         if canon == "playstation":
@@ -483,7 +495,16 @@ def get_game_achievements(
                     elif t == "bronze":
                         bronze += 1
         elif canon == "xbox":
-            mythic_unlocked = bool(extra.get("mythic_unlocked"))
+            mythic_unlocked = is_xbox_mythic_source(
+                extra,
+                completion_pct=src.completion_pct,
+                achievements_unlocked=ach_unlocked,
+                achievements_total=ach_total,
+                gamerscore=src.points_earned,
+                gamerscore_total=src.points_total,
+            )
+            raw_manual = extra.get("mythic_manual")
+            mythic_manual = raw_manual if isinstance(raw_manual, bool) else None
             mythic_unlocked_at = _parse_iso_utc(extra.get("mythic_unlocked_at"))
 
         rare_count = sum(1 for r in unlocked_rows if r.is_rare is True)
@@ -581,6 +602,7 @@ def get_game_achievements(
                 points_earned=src.points_earned,
                 points_total=src.points_total,
                 mythic_unlocked=mythic_unlocked,
+                mythic_manual=mythic_manual,
                 mythic_unlocked_at=mythic_unlocked_at,
                 platinum=plat,
                 gold=gold,
@@ -610,4 +632,77 @@ def get_game_achievements(
         has_achievement_system=has_system,
         is_switch_only=is_switch_only,
         platforms=platform_details,
+    )
+
+
+@router.patch("/game/{game_id}/mythic", response_model=XboxMythicResponse)
+def set_xbox_mythic_status(
+    game_id: int,
+    payload: XboxMythicUpdate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> XboxMythicResponse:
+    """Manually override or reset Xbox Mythic status on an owned game."""
+    ug = (
+        db.query(UserGame)
+        .filter(UserGame.user_id == user.id, UserGame.game_id == game_id)
+        .first()
+    )
+    if ug is None:
+        raise HTTPException(status_code=404, detail="Game not found in library")
+
+    src = (
+        db.query(UserGameSource)
+        .filter(
+            UserGameSource.user_game_id == ug.id,
+            UserGameSource.platform == platforms.XBOX,
+        )
+        .first()
+    )
+    if src is None:
+        raise HTTPException(status_code=404, detail="Xbox source not found for game")
+
+    extra = dict(src.platform_extra) if isinstance(src.platform_extra, dict) else {}
+
+    if isinstance(payload.mythic_unlocked, bool):
+        extra["mythic_manual"] = payload.mythic_unlocked
+        extra["mythic_unlocked"] = payload.mythic_unlocked
+        mythic_manual: Optional[bool] = payload.mythic_unlocked
+        mythic_unlocked = payload.mythic_unlocked
+    else:
+        extra.pop("mythic_manual", None)
+        extra.pop("mythic_unlocked", None)
+        auto_unlocked = is_xbox_mythic_auto(
+            completion_pct=src.completion_pct,
+            achievements_unlocked=src.achievements_unlocked,
+            achievements_total=src.achievements_total,
+            gamerscore=src.points_earned,
+            gamerscore_total=src.points_total,
+        )
+        if not auto_unlocked:
+            base_rows = (
+                db.query(UserGameAchievement)
+                .filter(
+                    UserGameAchievement.user_game_source_id == src.id,
+                    UserGameAchievement.is_base_game.is_(True),
+                )
+                .all()
+            )
+            if base_rows and all(bool(r.unlocked) for r in base_rows):
+                auto_unlocked = True
+        if auto_unlocked:
+            extra["mythic_unlocked"] = True
+        mythic_manual = None
+        mythic_unlocked = auto_unlocked
+
+    # Assign a new dict so SQLAlchemy tracks the JSON column update.
+    src.platform_extra = dict(extra) if extra else None
+    db.commit()
+    library_changed(user.id)
+
+    return XboxMythicResponse(
+        game_id=game_id,
+        mythic_unlocked=mythic_unlocked,
+        mythic_manual=mythic_manual,
+        mythic_unlocked_at=_parse_iso_utc(extra.get("mythic_unlocked_at")),
     )

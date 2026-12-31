@@ -1,4 +1,4 @@
-import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse, GameAchievementsDetailResponse } from "@/types"
+import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse, GameAchievementsDetailResponse, XboxMythicResponse } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -1157,4 +1157,14 @@ export function getAchievementsHub(opts: {
 
 export function getGameAchievements(gameId: number): Promise<GameAchievementsDetailResponse> {
   return apiFetch<GameAchievementsDetailResponse>(`/api/achievements/game/${gameId}`)
+}
+
+export function setXboxMythicStatus(
+  gameId: number,
+  mythicUnlocked: boolean | null,
+): Promise<XboxMythicResponse> {
+  return apiFetch<XboxMythicResponse>(`/api/achievements/game/${gameId}/mythic`, {
+    method: "PATCH",
+    body: JSON.stringify({ mythic_unlocked: mythicUnlocked }),
+  })
 }

@@ -893,6 +893,7 @@ export interface GameAchievementPlatformDetail {
   points_earned: number | null
   points_total: number | null
   mythic_unlocked: boolean
+  mythic_manual?: boolean | null
   mythic_unlocked_at: string | null
   platinum: number
   gold: number
@@ -918,4 +919,11 @@ export interface GameAchievementsDetailResponse {
   has_achievement_system: boolean
   is_switch_only: boolean
   platforms: GameAchievementPlatformDetail[]
+}
+
+export interface XboxMythicResponse {
+  game_id: number
+  mythic_unlocked: boolean
+  mythic_manual: boolean | null
+  mythic_unlocked_at: string | null
 }

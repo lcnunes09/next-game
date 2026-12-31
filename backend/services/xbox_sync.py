@@ -73,13 +73,71 @@ def upsert_game(db: Session, title: XboxTitle) -> Game:
     return game
 
 
-def _compute_mythic_extra(title: XboxTitle, existing_extra: dict | None) -> dict | None:
-    """Derive permanent Mythic unlock metadata from base-game completion.
+def is_xbox_mythic_auto(
+    *,
+    completion_pct: float | None = None,
+    achievements_unlocked: int | None = None,
+    achievements_total: int | None = None,
+    gamerscore: int | None = None,
+    gamerscore_total: int | None = None,
+) -> bool:
+    """Auto Mythic rule: 100% completion or >= 1000G earned on a > 1000G title."""
+    if completion_pct is not None and float(completion_pct) == 100.0:
+        return True
+    if (
+        achievements_total
+        and achievements_unlocked is not None
+        and achievements_unlocked == achievements_total
+    ):
+        return True
+    if (
+        gamerscore is not None
+        and gamerscore >= 1000
+        and gamerscore_total is not None
+        and gamerscore_total > 1000
+    ):
+        return True
+    return False
 
-    Once unlocked, Mythic stays true even if later DLC adds achievements
+
+def is_xbox_mythic_source(
+    extra: dict | None,
+    *,
+    completion_pct: float | None = None,
+    achievements_unlocked: int | None = None,
+    achievements_total: int | None = None,
+    gamerscore: int | None = None,
+    gamerscore_total: int | None = None,
+) -> bool:
+    """Resolve effective Mythic status honoring explicit manual overrides."""
+    meta = extra if isinstance(extra, dict) else {}
+    manual = meta.get("mythic_manual")
+    if isinstance(manual, bool):
+        return manual
+    if meta.get("mythic_unlocked") is True:
+        return True
+    return is_xbox_mythic_auto(
+        completion_pct=completion_pct,
+        achievements_unlocked=achievements_unlocked,
+        achievements_total=achievements_total,
+        gamerscore=gamerscore,
+        gamerscore_total=gamerscore_total,
+    )
+
+
+def _compute_mythic_extra(title: XboxTitle, existing_extra: dict | None) -> dict | None:
+    """Derive permanent Mythic unlock metadata from base-game completion or heuristic.
+
+    An explicit bool ``mythic_manual`` always wins across re-syncs. Otherwise,
+    once auto-unlocked, Mythic stays true even if later DLC adds achievements
     and drops overall completion below 100%.
     """
     extra = dict(existing_extra) if isinstance(existing_extra, dict) else {}
+    manual = extra.get("mythic_manual")
+    if isinstance(manual, bool):
+        extra["mythic_unlocked"] = manual
+        return extra
+
     if extra.get("mythic_unlocked") is True:
         return extra
 
@@ -98,16 +156,19 @@ def _compute_mythic_extra(title: XboxTitle, existing_extra: dict | None) -> dict
         ]
         if timestamps:
             unlocked_at_iso = max(timestamps).isoformat()
-    elif (
-        not candidates
-        and title.achievements_total
-        and title.achievements_unlocked == title.achievements_total
+    elif is_xbox_mythic_auto(
+        completion_pct=title.completion_pct,
+        achievements_unlocked=title.achievements_unlocked if not candidates else None,
+        achievements_total=title.achievements_total if not candidates else None,
+        gamerscore=title.gamerscore,
+        gamerscore_total=title.gamerscore_total,
     ):
         unlocked_now = True
 
     if unlocked_now:
         extra["mythic_unlocked"] = True
-        extra["mythic_unlocked_at"] = unlocked_at_iso
+        if "mythic_unlocked_at" not in extra:
+            extra["mythic_unlocked_at"] = unlocked_at_iso
         return extra
 
     return extra or None
