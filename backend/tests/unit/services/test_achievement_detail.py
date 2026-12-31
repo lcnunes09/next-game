@@ -77,6 +77,35 @@ class TestUpsertAchievements:
 
         assert db.query(UserGameAchievement).count() == 2
 
+    def test_persists_all_hub_metadata_columns_idempotently(self, db: Session):
+        user = make_user(db)
+        game = make_game(db, steam_appid=1)
+        ug = make_user_game(db, user, game)
+        source = make_user_game_source(db, ug, platforms.PS5, platform_game_id="PPSA1")
+
+        achievement_detail.upsert_achievements(db, source, [{
+            "external_key": "1",
+            "name": "Platinum",
+            "unlocked": True,
+            "trophy_group_id": "default",
+            "trophy_type": "platinum",
+            "rarity_pct": 3.4,
+            "points": 300,
+            "is_rare": True,
+            "is_base_game": True,
+            "set_id": "default",
+            "set_name": "Base Game",
+            "icon_url": "https://img.example/plat.png",
+        }])
+        row = db.query(UserGameAchievement).one()
+        assert row.rarity_pct == 3.4
+        assert row.points == 300
+        assert row.is_rare is True
+        assert row.is_base_game is True
+        assert row.set_id == "default"
+        assert row.set_name == "Base Game"
+        assert row.icon_url == "https://img.example/plat.png"
+
 
 class TestNeedsFetch:
     def test_true_when_nothing_persisted_yet(self, db: Session):

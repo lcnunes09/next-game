@@ -110,6 +110,41 @@ def test_playtime_none_is_stored_as_none_not_zero(db):
     assert db.query(UserGameSource).one().playtime_minutes is None
 
 
+def test_persists_psn_tier_counts_in_platform_extra_and_trophy_level_on_account(db):
+    from models import PlatformAccount
+
+    user = make_user(db)
+    db.add(PlatformAccount(
+        user_id=user.id,
+        platform=platforms.PLAYSTATION,
+        platform_user_id="psn-123",
+    ))
+    db.commit()
+
+    psn_sync.import_library(
+        db,
+        user,
+        [
+            _title(
+                np_communication_id="NPWR99_00",
+                trophies_unlocked=18,
+                trophies_total=36,
+                earned_tiers={"bronze": 10, "silver": 5, "gold": 2, "platinum": 1},
+                defined_tiers={"bronze": 20, "silver": 10, "gold": 5, "platinum": 1},
+            )
+        ],
+        trophy_level=287,
+    )
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["np_communication_id"] == "NPWR99_00"
+    assert source.platform_extra["earned_tiers"] == {"bronze": 10, "silver": 5, "gold": 2, "platinum": 1}
+    assert source.platform_extra["defined_tiers"] == {"bronze": 20, "silver": 10, "gold": 5, "platinum": 1}
+
+    account = db.query(PlatformAccount).filter_by(user_id=user.id, platform=platforms.PLAYSTATION).one()
+    assert account.trophy_level == 287
+
+
 def test_a_second_sync_finds_the_same_game_by_title_id(db):
     """Re-syncing must update the existing row, not create a duplicate."""
     user = make_user(db)

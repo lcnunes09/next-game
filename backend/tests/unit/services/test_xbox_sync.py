@@ -119,6 +119,42 @@ def test_syncing_twice_updates_rather_than_duplicates(db):
     assert db.query(UserGameSource).one().playtime_minutes == 5424
 
 
+def test_mythic_unlocked_persists_and_stays_permanent_after_dlc(db):
+    user = make_user(db)
+    unlocked_at = datetime(2026, 6, 15, 10, 0, tzinfo=timezone.utc)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9001",
+        achievements_unlocked=2,
+        achievements_total=2,
+        achievement_entries=[
+            {"external_key": "1", "unlocked": True, "unlocked_at": unlocked_at, "is_base_game": True},
+            {"external_key": "2", "unlocked": True, "unlocked_at": unlocked_at, "is_base_game": True},
+        ],
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_unlocked"] is True
+    assert source.platform_extra["mythic_unlocked_at"] == unlocked_at.isoformat()
+
+    # Later DLC drops overall completion below 100%, but Mythic stays unlocked.
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9001",
+        achievements_unlocked=2,
+        achievements_total=3,
+        achievement_entries=[
+            {"external_key": "1", "unlocked": True, "unlocked_at": unlocked_at, "is_base_game": True},
+            {"external_key": "2", "unlocked": True, "unlocked_at": unlocked_at, "is_base_game": True},
+            {"external_key": "3", "unlocked": False, "unlocked_at": None, "is_base_game": False},
+        ],
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_unlocked"] is True
+    assert source.platform_extra["mythic_unlocked_at"] == unlocked_at.isoformat()
+
+
 def test_a_confirmed_igdb_match_keeps_its_name_on_resync(db):
     """Once IGDB has matched an edition-specific catalog entry, Xbox's own
     catalog name must not silently override it on every sync (see
