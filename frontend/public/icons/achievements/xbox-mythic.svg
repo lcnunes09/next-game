@@ -1,26 +1,91 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Xbox Mythic Achievement">
   <defs>
-    <radialGradient id="xb-myth-glow" cx="50%" cy="50%" r="48%">
-      <stop offset="0%" stop-color="#4ade80" stop-opacity="0.65"/>
-      <stop offset="55%" stop-color="#10b981" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#065f46" stop-opacity="0"/>
+    <radialGradient id="xb-myth-disc" cx="50%" cy="42%" r="58%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="55%" stop-color="#0a7a47"/>
+      <stop offset="100%" stop-color="#064e2b"/>
     </radialGradient>
-    <linearGradient id="xb-myth-star" x1="16" y1="8" x2="48" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ecfdf5"/>
-      <stop offset="30%" stop-color="#6ee7b7"/>
-      <stop offset="65%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#047857"/>
+    <linearGradient id="xb-myth-ring" x1="12" y1="8" x2="52" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="100%" stop-color="#34d399"/>
     </linearGradient>
-    <linearGradient id="xb-myth-laurel" x1="8" y1="18" x2="56" y2="54" gradientUnits="userSpaceOnUse">
+    <linearGradient id="xb-myth-laurel" x1="12" y1="34" x2="52" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ecfdf5"/>
+      <stop offset="55%" stop-color="#a7f3d0"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="xb-myth-card-light" x1="32" y1="11" x2="32" y2="49" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#d1fae5"/>
+    </linearGradient>
+    <linearGradient id="xb-myth-card-shade" x1="32" y1="11" x2="32" y2="49" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#a7f3d0"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="xb-myth-diag-light" x1="20" y1="18" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="xb-myth-diag-shade" x1="20" y1="18" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981"/>
       <stop offset="100%" stop-color="#059669"/>
     </linearGradient>
   </defs>
-  <circle cx="32" cy="32" r="28" fill="url(#xb-myth-glow)"/>
-  <path d="M15 44C10.5 38.5 9 31 11 23.5" stroke="url(#xb-myth-laurel)" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M49 44C53.5 38.5 55 31 53 23.5" stroke="url(#xb-myth-laurel)" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M19 49C16 46 14 42.5 13 38.5" stroke="url(#xb-myth-laurel)" stroke-width="2" stroke-linecap="round"/>
-  <path d="M45 49C48 46 50 42.5 51 38.5" stroke="url(#xb-myth-laurel)" stroke-width="2" stroke-linecap="round"/>
-  <polygon points="32,7 36.8,20.2 50,14 43.8,27.2 57,32 43.8,36.8 50,50 36.8,43.8 32,57 27.2,43.8 14,50 20.2,36.8 7,32 20.2,27.2 14,14 27.2,20.2" fill="url(#xb-myth-star)" stroke="#ecfdf5" stroke-opacity="0.7" stroke-width="0.9" stroke-linejoin="round"/>
-  <polygon points="32,16 35.8,26 46,26 37.8,32.4 40.8,42.5 32,36.4 23.2,42.5 26.2,32.4 18,26 28.2,26" fill="#ecfdf5" fill-opacity="0.55"/>
+
+  <!-- Medallion disc & outer ring -->
+  <circle cx="32" cy="32" r="27" fill="url(#xb-myth-disc)" stroke="url(#xb-myth-ring)" stroke-width="2.2"/>
+  <circle cx="32" cy="32" r="24.2" stroke="#a7f3d0" stroke-opacity="0.22" stroke-width="0.7"/>
+
+  <!-- Paired bottom laurel wreaths (5 leaves each side) -->
+  <g fill="url(#xb-myth-laurel)">
+    <!-- Left wreath -->
+    <path d="M31.2 53.2C27.5 52.8 24.4 51.8 21.8 50.2C25 49.4 28.1 50.1 31.2 53.2Z"/>
+    <path d="M25.6 51.4C21.8 50.2 18.8 48.2 16.8 45.6C20.2 45.8 23.2 47.4 25.6 51.4Z"/>
+    <path d="M20.4 48.4C17.2 46.2 14.8 43.2 13.5 39.8C16.8 40.9 19.1 43.5 20.4 48.4Z"/>
+    <path d="M16.4 44C13.9 41.1 12.2 37.6 11.8 34C14.6 35.8 16.1 39 16.4 44Z"/>
+    <path d="M13.8 38.8C12 35.5 11.2 32 11.5 28.5C13.7 30.8 14.4 34.2 13.8 38.8Z"/>
+    <!-- Right wreath -->
+    <path d="M32.8 53.2C36.5 52.8 39.6 51.8 42.2 50.2C39 49.4 35.9 50.1 32.8 53.2Z"/>
+    <path d="M38.4 51.4C42.2 50.2 45.2 48.2 47.2 45.6C43.8 45.8 40.8 47.4 38.4 51.4Z"/>
+    <path d="M43.6 48.4C46.8 46.2 49.2 43.2 50.5 39.8C47.2 40.9 44.9 43.5 43.6 48.4Z"/>
+    <path d="M47.6 44C50.1 41.1 51.8 37.6 52.2 34C49.4 35.8 47.9 39 47.6 44Z"/>
+    <path d="M50.2 38.8C52 35.5 52.8 32 52.5 28.5C50.3 30.8 49.6 34.2 50.2 38.8Z"/>
+  </g>
+  <path d="M31 53.2A22.5 22.5 0 0 1 12.2 35.2" stroke="#6ee7b7" stroke-opacity="0.7" stroke-width="0.9" stroke-linecap="round"/>
+  <path d="M33 53.2A22.5 22.5 0 0 0 51.8 35.2" stroke="#6ee7b7" stroke-opacity="0.7" stroke-width="0.9" stroke-linecap="round"/>
+
+  <!-- Diagonal crystal points (emerald-to-mint, behind cardinals) -->
+  <g stroke="#d1fae5" stroke-opacity="0.35" stroke-width="0.35" stroke-linejoin="round">
+    <!-- NE -->
+    <polygon points="32,30.5 42.2,20.3 35.4,28.8" fill="url(#xb-myth-diag-light)"/>
+    <polygon points="32,30.5 42.2,20.3 33.7,27.1" fill="url(#xb-myth-diag-shade)"/>
+    <!-- SE -->
+    <polygon points="32,30.5 42.2,40.7 33.7,33.9" fill="url(#xb-myth-diag-light)"/>
+    <polygon points="32,30.5 42.2,40.7 35.4,32.2" fill="url(#xb-myth-diag-shade)"/>
+    <!-- SW -->
+    <polygon points="32,30.5 21.8,40.7 28.6,32.2" fill="url(#xb-myth-diag-light)"/>
+    <polygon points="32,30.5 21.8,40.7 30.3,33.9" fill="url(#xb-myth-diag-shade)"/>
+    <!-- NW -->
+    <polygon points="32,30.5 21.8,20.3 30.3,27.1" fill="url(#xb-myth-diag-light)"/>
+    <polygon points="32,30.5 21.8,20.3 28.6,28.8" fill="url(#xb-myth-diag-shade)"/>
+  </g>
+
+  <!-- Long cardinal crystal points (white-to-mint faceted, overlapping diagonals) -->
+  <g stroke="#ecfdf5" stroke-opacity="0.55" stroke-width="0.3" stroke-linejoin="round">
+    <!-- North -->
+    <polygon points="32,11.5 32,30.5 27.6,26.1" fill="url(#xb-myth-card-light)"/>
+    <polygon points="32,11.5 32,30.5 36.4,26.1" fill="url(#xb-myth-card-shade)"/>
+    <!-- East -->
+    <polygon points="51,30.5 32,30.5 36.4,26.1" fill="url(#xb-myth-card-light)"/>
+    <polygon points="51,30.5 32,30.5 36.4,34.9" fill="url(#xb-myth-card-shade)"/>
+    <!-- South -->
+    <polygon points="32,49.5 32,30.5 27.6,34.9" fill="url(#xb-myth-card-light)"/>
+    <polygon points="32,49.5 32,30.5 36.4,34.9" fill="url(#xb-myth-card-shade)"/>
+    <!-- West -->
+    <polygon points="13,30.5 32,30.5 27.6,26.1" fill="url(#xb-myth-card-light)"/>
+    <polygon points="13,30.5 32,30.5 27.6,34.9" fill="url(#xb-myth-card-shade)"/>
+  </g>
+
+  <!-- Bright white diamond core -->
+  <polygon points="32,25.2 37.3,30.5 32,35.8 26.7,30.5" fill="#ffffff" fill-opacity="0.95"/>
 </svg>
