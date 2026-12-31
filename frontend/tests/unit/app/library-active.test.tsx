@@ -168,4 +168,24 @@ describe("LibraryPage — Actively Playing and undated Playing triage", () => {
     expect(screen.getByRole("heading", { name: "Undated PSN Title" })).toBeInTheDocument()
     expect(screen.queryByRole("heading", { name: "Stale Playing" })).not.toBeInTheDocument()
   })
+
+  it("filters library games with the Trophy Hunt pill and shows accurate count", async () => {
+    vi.mocked(getLibrary).mockResolvedValue([
+      makeGame(1, "Hunted Classic", { status: "played", trophy_hunting: true, trophy_hunt_goal: "full" }),
+      makeGame(2, "Normal Game", { status: "playing", trophy_hunting: false }),
+      makeGame(3, "Hunted Backlog", { status: "backlog", trophy_hunting: true, trophy_hunt_goal: "base" }),
+    ])
+
+    render(<LibraryPage />)
+
+    await screen.findByRole("heading", { name: "Hunted Classic" })
+    const huntBtn = screen.getByRole("button", { name: /Trophy Hunt/i })
+    expect(huntBtn).toHaveTextContent("2")
+
+    await userEvent.click(huntBtn)
+    await waitFor(() => expect(screen.getByText("2 games")).toBeInTheDocument())
+    expect(screen.getByRole("heading", { name: "Hunted Classic" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Hunted Backlog" })).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "Normal Game" })).not.toBeInTheDocument()
+  })
 })

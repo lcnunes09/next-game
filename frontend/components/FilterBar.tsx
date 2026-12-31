@@ -1,6 +1,6 @@
 "use client"
 
-import { Search, SlidersHorizontal, X, Star } from "lucide-react"
+import { Search, SlidersHorizontal, X, Star, Target } from "lucide-react"
 import { PlatformGlyph } from "@/components/PlatformGlyph"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl, type SegmentedItem } from "@/components/ui/segmented-control"
@@ -13,6 +13,7 @@ export interface FilterState {
   status: LibraryStatusFilter
   sort_by: SortBy
   favorites_only: boolean
+  trophy_hunt_only: boolean
   /** "" means every platform. */
   platform: string
 }
@@ -25,6 +26,8 @@ interface FilterBarProps {
   visibleStatuses?: VisibleCategoryKey[]
   /** Live count for the Actively Playing tab (derived from last_played). */
   activeCount?: number
+  /** Live count for the Trophy Hunt filter pill. */
+  trophyHuntCount?: number
   /**
    * Platform and subscription tabs worth offering (a Library game can match
    * either kind). Derived from the library by the caller — a tab for
@@ -41,13 +44,17 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: "rating",      label: "Rating" },
 ]
 
-export function FilterBar({ filters, onChange, totalCount, visibleStatuses, activeCount, availablePlatforms = [] }: FilterBarProps) {
+export function FilterBar({ filters, onChange, totalCount, visibleStatuses, activeCount, trophyHuntCount, availablePlatforms = [] }: FilterBarProps) {
   function set<K extends keyof FilterState>(key: K, value: FilterState[K]) {
     onChange({ ...filters, [key]: value })
   }
 
   function toggleFavorites() {
-    onChange({ ...filters, favorites_only: !filters.favorites_only, status: "" })
+    onChange({ ...filters, favorites_only: !filters.favorites_only, trophy_hunt_only: false, status: "" })
+  }
+
+  function toggleTrophyHunt() {
+    onChange({ ...filters, trophy_hunt_only: !filters.trophy_hunt_only, favorites_only: false, status: "" })
   }
 
   const showActive = !visibleStatuses || visibleStatuses.includes(ACTIVE_FILTER_CONFIG.value)
@@ -130,8 +137,27 @@ export function FilterBar({ filters, onChange, totalCount, visibleStatuses, acti
             Favorites
           </button>
 
-          {/* Status tabs — hidden when favorites_only is active */}
-          {!filters.favorites_only && (
+          {/* Trophy Hunt toggle */}
+          <button
+            type="button"
+            aria-pressed={filters.trophy_hunt_only}
+            onClick={toggleTrophyHunt}
+            className={cn(
+              "flex items-center gap-1 rounded-md px-3 py-1 max-md:min-h-11 text-sm transition-all duration-200",
+              filters.trophy_hunt_only
+                ? "bg-warning-500/15 text-warning-300 border border-warning-500/25"
+                : "text-text-muted hover:text-text-secondary"
+            )}
+          >
+            <Target className="h-3 w-3" aria-hidden="true" />
+            Trophy Hunt
+            {typeof trophyHuntCount === "number" && (
+              <span className="ml-0.5 text-xs tabular-nums opacity-80">{trophyHuntCount}</span>
+            )}
+          </button>
+
+          {/* Status tabs — hidden when favorites_only or trophy_hunt_only is active */}
+          {!filters.favorites_only && !filters.trophy_hunt_only && (
             <SegmentedControl
               semantics="filter"
               variant="bare"

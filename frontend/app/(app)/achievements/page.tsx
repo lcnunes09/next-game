@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import { PlatformSummaryCards } from "@/components/achievements/PlatformSummaryCards"
 import { AchievementHighlightStrip } from "@/components/achievements/AchievementHighlightStrip"
+import { ActiveTrophyHuntsShelf } from "@/components/achievements/ActiveTrophyHuntsShelf"
 import { AchievementGameCard } from "@/components/achievements/AchievementGameCard"
 import { getAchievementsHub, getUserGame } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -163,6 +164,11 @@ export default function AchievementsPage() {
           <AchievementHighlightStrip
             highlights={data.highlights}
             activePlatform={activePlatform}
+          />
+
+          <ActiveTrophyHuntsShelf
+            hunts={data.active_hunts ?? []}
+            onOpen={handleOpenGame}
           />
 
           {error && (

@@ -101,6 +101,7 @@ function makeHubFixture(
         igdb_cover_url: null,
       },
     },
+    active_hunts: [],
     games: [
       {
         game_id: 101,
@@ -324,7 +325,8 @@ describe("AchievementsPage", () => {
   it("shows empty state when no achievements are synced", async () => {
     mockGetAchievementsHub.mockResolvedValueOnce(
       makeHubFixture({
-        games: [],
+        active_hunts: [],
+    games: [],
         total_games: 0,
         highlights: { latest: null, rarest: null },
       }),
@@ -427,7 +429,8 @@ describe("AchievementsPage", () => {
     const allData = makeHubFixture()
     const emptyPs = makeHubFixture({
       active_platform: "playstation",
-      games: [],
+      active_hunts: [],
+    games: [],
       total_games: 0,
       highlights: { latest: null, rarest: null },
     })
@@ -493,5 +496,89 @@ describe("AchievementsPage", () => {
       expect(screen.getByTestId("achievement-game-card-101")).toBeInTheDocument()
       expect(screen.queryByTestId("achievement-game-card-103")).not.toBeInTheDocument()
     })
+  })
+
+  it("hides the Active Trophy Hunts shelf when active_hunts is empty", async () => {
+    mockGetAchievementsHub.mockResolvedValueOnce(makeHubFixture({ active_hunts: [] }))
+
+    render(<AchievementsPage />)
+
+    await screen.findByTestId("achievement-game-card-101")
+    expect(screen.queryByRole("region", { name: /Active Trophy Hunts/i })).not.toBeInTheDocument()
+  })
+
+  it("renders Active Trophy Hunts shelf above the game grid sorted in API order and opens GameDetailModal on click", async () => {
+    const user = userEvent.setup()
+    mockGetAchievementsHub.mockResolvedValueOnce(
+      makeHubFixture({
+        active_hunts: [
+          {
+            game_id: 103,
+            user_game_id: 3,
+            name: "Astro Bot",
+            steam_appid: null,
+            header_image: "https://example.com/astro.jpg",
+            igdb_cover_url: null,
+            platform: "playstation",
+            console_platform: "ps5",
+            trophy_hunt_goal: "full",
+            achievements_unlocked: 42,
+            achievements_total: 45,
+            remaining_count: 3,
+            completion_pct: 93.3,
+            base_unlocked: 40,
+            base_total: 40,
+            dlc_unlocked: 2,
+            dlc_total: 5,
+          },
+          {
+            game_id: 102,
+            user_game_id: 2,
+            name: "Halo Infinite",
+            steam_appid: null,
+            header_image: "https://example.com/halo.jpg",
+            igdb_cover_url: null,
+            platform: "xbox",
+            console_platform: null,
+            trophy_hunt_goal: "base",
+            achievements_unlocked: 80,
+            achievements_total: 120,
+            remaining_count: 20,
+            completion_pct: 80.0,
+            base_unlocked: 80,
+            base_total: 100,
+            dlc_unlocked: 0,
+            dlc_total: 20,
+          },
+        ],
+      }),
+    )
+    mockGetUserGame.mockResolvedValueOnce({
+      id: 3,
+      game: { id: 103, name: "Astro Bot" },
+    } as unknown as UserGame)
+
+    render(<AchievementsPage />)
+
+    const shelf = await screen.findByRole("region", { name: /Active Trophy Hunts/i })
+    const grid = screen.getByRole("region", { name: /Games with trophies and achievements/i })
+    expect(shelf.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const buttons = within(shelf).getAllByRole("button")
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0]).toHaveTextContent("Astro Bot")
+    expect(buttons[0]).toHaveTextContent("Full 100%")
+    expect(buttons[0]).toHaveTextContent("3 left")
+    expect(buttons[0]).toHaveTextContent("93.3%")
+    expect(buttons[1]).toHaveTextContent("Halo Infinite")
+    expect(buttons[1]).toHaveTextContent("Base Game")
+    expect(buttons[1]).toHaveTextContent("20 left")
+    expect(buttons[1]).toHaveTextContent("80.0%")
+
+    await user.click(buttons[0])
+    await waitFor(() => {
+      expect(mockGetUserGame).toHaveBeenCalledWith(103)
+    })
+    expect(await screen.findByTestId("game-detail-modal")).toHaveTextContent("Astro Bot")
   })
 })

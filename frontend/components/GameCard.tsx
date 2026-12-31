@@ -1,7 +1,7 @@
 "use client"
 
 import { memo } from "react"
-import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown } from "lucide-react"
+import { Clock, Trophy, Star, Check, Heart, ThumbsUp, ThumbsDown, Target } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { DetailsPlaceholder } from "@/components/DetailsPlaceholder"
 import { CoverImage } from "@/components/cards/CoverImage"
@@ -62,7 +62,7 @@ function GameCardImpl({
   usePortraitCover,
   priority = false,
 }: GameCardProps) {
-  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, in_library, is_wishlisted, feedback_type, active, auto_pause_skipped_no_date } = userGame
+  const { game, playtime_minutes, achievement_unlocked, achievement_count, status, personal_rating, is_favorite, trophy_hunting, in_library, is_wishlisted, feedback_type, active, auto_pause_skipped_no_date } = userGame
   const platforms = platformsOf(userGame)
   // Where IGDB says this game is released at all — distinct from `platforms`
   // above, which is only where THIS USER owns it. Shown as IGDB reports it,
@@ -288,16 +288,29 @@ function GameCardImpl({
           )}
         </div>
 
-        {/* Highlight unlocked Playing games skipped by auto-pause due to missing last_played */}
-        {auto_pause_skipped_no_date && (
-          <div className="flex">
-            <Badge
-              variant="warning"
-              size="sm"
-              title="No last-played date on record — auto-pause skipped this game"
-            >
-              No play date
-            </Badge>
+        {/* Highlight unlocked Playing games skipped by auto-pause or active Trophy Hunt */}
+        {(auto_pause_skipped_no_date || trophy_hunting) && (
+          <div className="flex flex-wrap gap-1">
+            {auto_pause_skipped_no_date && (
+              <Badge
+                variant="warning"
+                size="sm"
+                title="No last-played date on record — auto-pause skipped this game"
+              >
+                No play date
+              </Badge>
+            )}
+            {trophy_hunting && (
+              <Badge
+                variant="warning"
+                size="sm"
+                title="Active Trophy Hunt"
+                className="gap-1"
+              >
+                <Target className="h-3 w-3" aria-hidden="true" />
+                Hunt
+              </Badge>
+            )}
           </div>
         )}
 

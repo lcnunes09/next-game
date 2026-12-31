@@ -1,4 +1,4 @@
-import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse, GameAchievementsDetailResponse, XboxMythicResponse } from "@/types"
+import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse, GameAchievementsDetailResponse, XboxMythicResponse, TrophyHuntGoal } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -71,6 +71,8 @@ export function updateUserGame(
     notes?: string
     hidden?: boolean
     is_favorite?: boolean
+    trophy_hunting?: boolean
+    trophy_hunt_goal?: TrophyHuntGoal | null
   }
 ): Promise<UserGame> {
   return apiFetch<UserGame>(`/api/library/game/${gameId}`, {

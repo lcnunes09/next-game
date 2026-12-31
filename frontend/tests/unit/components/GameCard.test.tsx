@@ -847,5 +847,22 @@ describe("GameCard — active glow and undated Playing highlight", () => {
     rerender(<GameCard userGame={makeUserGame({ status: "playing", auto_pause_skipped_no_date: false })} />)
     expect(screen.queryByText("No play date")).not.toBeInTheDocument()
   })
+
+  it("shows a subtle Hunt badge in the card body when trophy_hunting is true", () => {
+    const { container, rerender } = render(
+      <GameCard userGame={makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "full" })} />
+    )
+    const badge = screen.getByText("Hunt")
+    expect(badge).toBeInTheDocument()
+    // Must stay outside the cover container (WCAG 1.4.11).
+    const cover = container.querySelector(".aspect-460\\/215")
+    expect(cover?.contains(badge)).toBe(false)
+
+    rerender(<GameCard userGame={makeUserGame({ status: "played", trophy_hunting: false })} />)
+    expect(screen.queryByText("Hunt")).not.toBeInTheDocument()
+
+    rerender(<GameCard userGame={makeUserGame({ status: "played" })} />)
+    expect(screen.queryByText("Hunt")).not.toBeInTheDocument()
+  })
 })
 
