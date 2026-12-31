@@ -290,6 +290,8 @@ class UserGame(Base):
     status_updated_at = Column(DateTime, nullable=True)
     hidden = Column(Boolean, default=False)          # excluded from library view
     is_favorite = Column(Boolean, default=False)
+    trophy_hunting = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    trophy_hunt_goal = Column(String(16), nullable=True)  # "base" | "full" | None
     personal_rating = Column(Integer, nullable=True)  # 1-10
     notes = Column(Text, nullable=True)
     last_played = Column(DateTime, nullable=True)
