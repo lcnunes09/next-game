@@ -1,0 +1,345 @@
+"""Unified Trophies & Achievements Hub endpoints (specs/achievements-hub.md Phase 2)."""
+import logging
+from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+import platforms
+from api.deps import current_user
+from database import get_db
+from models import (
+    Game,
+    PlatformAccount,
+    User,
+    UserGame,
+    UserGameAchievement,
+    UserGameSource,
+)
+from schemas import (
+    AchievementGameCard,
+    AchievementHighlight,
+    AchievementHighlights,
+    AchievementsHubResponse,
+    AchievementSummaries,
+    PlayStationAchievementSummary,
+    SteamAchievementSummary,
+    XboxAchievementSummary,
+)
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+HubPlatform = Literal["playstation", "xbox", "steam"]
+
+_PS_SOURCE_PLATFORMS = frozenset((platforms.PLAYSTATION, *platforms.PS_CONSOLES))
+_GAMERSCORE_MILESTONE_STEP = 1000
+_GAMERSCORE_LARGE_STEP = 5000
+_GAMERSCORE_LARGE_THRESHOLD = 10000
+
+
+def _canonical_platform(raw: str) -> Optional[HubPlatform]:
+    if raw in _PS_SOURCE_PLATFORMS:
+        return "playstation"
+    if raw == platforms.XBOX:
+        return "xbox"
+    if raw == platforms.STEAM:
+        return "steam"
+    return None
+
+
+def _next_gamerscore_milestone(total: int) -> int:
+    if total < _GAMERSCORE_LARGE_THRESHOLD:
+        return ((total // _GAMERSCORE_MILESTONE_STEP) + 1) * _GAMERSCORE_MILESTONE_STEP
+    return ((total // _GAMERSCORE_LARGE_STEP) + 1) * _GAMERSCORE_LARGE_STEP
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _tier_int(tiers: dict, key: str) -> int:
+    val = tiers.get(key)
+    try:
+        return int(val) if val is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _build_highlight(
+    ach: UserGameAchievement,
+    game: Game,
+    platform: HubPlatform,
+) -> AchievementHighlight:
+    return AchievementHighlight(
+        achievement_id=ach.id,
+        game_id=game.id,
+        game_name=game.name,
+        platform=platform,
+        name=ach.name or ach.external_key,
+        description=ach.description,
+        rarity_pct=ach.rarity_pct,
+        points=ach.points,
+        trophy_type=ach.trophy_type,
+        unlocked_at=_as_utc(ach.unlocked_at),
+        icon_url=ach.icon_url,
+        header_image=game.header_image,
+        igdb_cover_url=game.igdb_cover_url,
+    )
+
+
+@router.get("/hub", response_model=AchievementsHubResponse)
+def get_achievements_hub(
+    platform: Optional[HubPlatform] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=60, ge=1, le=200),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> AchievementsHubResponse:
+    rows = (
+        db.query(UserGameSource, UserGame, Game)
+        .join(UserGame, UserGameSource.user_game_id == UserGame.id)
+        .join(Game, UserGame.game_id == Game.id)
+        .filter(
+            UserGame.user_id == user.id,
+            UserGame.hidden.is_(False),
+        )
+        .all()
+    )
+
+    # Exclude Nintendo Switch and any source without achievement tracking.
+    eligible: list[tuple[UserGameSource, UserGame, Game, HubPlatform]] = []
+    source_ids: list[int] = []
+    for src, ug, game in rows:
+        canon = _canonical_platform(src.platform)
+        if canon is None:
+            continue
+        extra = src.platform_extra if isinstance(src.platform_extra, dict) else {}
+        has_counts = (src.achievements_total or 0) > 0 or (src.achievements_unlocked or 0) > 0
+        has_extra = bool(
+            extra.get("earned_tiers")
+            or extra.get("defined_tiers")
+            or extra.get("mythic_unlocked")
+        )
+        if not has_counts and not has_extra:
+            continue
+        eligible.append((src, ug, game, canon))
+        source_ids.append(src.id)
+
+    achs_by_source: dict[int, list[UserGameAchievement]] = defaultdict(list)
+    if source_ids:
+        for ach in (
+            db.query(UserGameAchievement)
+            .filter(UserGameAchievement.user_game_source_id.in_(source_ids))
+            .all()
+        ):
+            achs_by_source[ach.user_game_source_id].append(ach)
+
+    ps_account = (
+        db.query(PlatformAccount)
+        .filter(
+            PlatformAccount.user_id == user.id,
+            PlatformAccount.platform == platforms.PLAYSTATION,
+        )
+        .first()
+    )
+
+    ps_summary = PlayStationAchievementSummary(
+        trophy_level=ps_account.trophy_level if ps_account else None,
+    )
+    xb_summary = XboxAchievementSummary()
+    st_summary = SteamAchievementSummary()
+
+    all_cards: list[AchievementGameCard] = []
+    highlight_candidates: list[tuple[UserGameAchievement, Game, HubPlatform]] = []
+
+    for src, ug, game, canon in eligible:
+        extra = src.platform_extra if isinstance(src.platform_extra, dict) else {}
+        achs = achs_by_source.get(src.id, [])
+
+        unlocked_achs = [a for a in achs if a.unlocked]
+        base_achs = [a for a in achs if a.is_base_game is True]
+        dlc_achs = [a for a in achs if a.is_base_game is False]
+        dlc_groups: dict[str, list[UserGameAchievement]] = defaultdict(list)
+        for a in dlc_achs:
+            group_key = a.set_id or a.trophy_group_id or "dlc"
+            dlc_groups[group_key].append(a)
+
+        base_unlocked = sum(1 for a in base_achs if a.unlocked)
+        base_total = len(base_achs)
+        dlc_unlocked = sum(1 for a in dlc_achs if a.unlocked)
+        dlc_total = len(dlc_achs)
+        dlc_sets_count = len(dlc_groups)
+        dlc_sets_done = sum(
+            1 for items in dlc_groups.values() if items and all(a.unlocked for a in items)
+        )
+
+        rare_count = sum(1 for a in unlocked_achs if a.is_rare is True)
+        unlock_times = [
+            _as_utc(a.unlocked_at) for a in unlocked_achs if a.unlocked_at is not None
+        ]
+        latest_unlocked_at = max(unlock_times) if unlock_times else None
+
+        ach_unlocked = src.achievements_unlocked or len(unlocked_achs)
+        ach_total = src.achievements_total or len(achs)
+        if src.completion_pct is not None:
+            completion_pct = round(float(src.completion_pct), 1)
+        elif ach_total > 0:
+            completion_pct = round((ach_unlocked / ach_total) * 100.0, 1)
+        else:
+            completion_pct = 0.0
+
+        plat = gold = silver = bronze = 0
+        mythic_unlocked = False
+        base_100 = False
+
+        if canon == "playstation":
+            tiers = extra.get("earned_tiers") if isinstance(extra.get("earned_tiers"), dict) else {}
+            if tiers:
+                plat = _tier_int(tiers, "platinum")
+                gold = _tier_int(tiers, "gold")
+                silver = _tier_int(tiers, "silver")
+                bronze = _tier_int(tiers, "bronze")
+            else:
+                for a in unlocked_achs:
+                    t = (a.trophy_type or "").lower()
+                    if t == "platinum":
+                        plat += 1
+                    elif t == "gold":
+                        gold += 1
+                    elif t == "silver":
+                        silver += 1
+                    elif t == "bronze":
+                        bronze += 1
+            ps_summary.platinum += plat
+            ps_summary.gold += gold
+            ps_summary.silver += silver
+            ps_summary.bronze += bronze
+            ps_summary.total_trophies += plat + gold + silver + bronze or ach_unlocked
+            ps_summary.dlc_sets_done += dlc_sets_done
+            ps_summary.game_count += 1
+            base_100 = (base_total > 0 and base_unlocked == base_total) or (
+                base_total == 0 and ach_total > 0 and ach_unlocked == ach_total
+            )
+
+        elif canon == "xbox":
+            mythic_unlocked = bool(extra.get("mythic_unlocked"))
+            if mythic_unlocked:
+                xb_summary.mythic_count += 1
+            xb_summary.total_gamerscore += int(src.points_earned or 0)
+            xb_summary.total_achievements += ach_unlocked
+            xb_summary.game_count += 1
+            base_100 = mythic_unlocked or (
+                base_total > 0 and base_unlocked == base_total
+            )
+
+        else:  # steam
+            base_100 = (base_total > 0 and base_unlocked == base_total) or (
+                base_total == 0 and ach_total > 0 and ach_unlocked == ach_total
+            )
+            sets_for_game = (1 if (base_total > 0 or ach_total > 0) else 0) + dlc_sets_count
+            if base_100:
+                st_summary.base_100_count += 1
+            st_summary.dlc_sets_done += dlc_sets_done
+            st_summary.sets_total += sets_for_game
+            st_summary.rare_count += rare_count
+            st_summary.total_achievements += ach_unlocked
+            st_summary.game_count += 1
+
+        if platform is None or canon == platform:
+            for a in unlocked_achs:
+                highlight_candidates.append((a, game, canon))
+
+        card = AchievementGameCard(
+            game_id=game.id,
+            user_game_id=ug.id,
+            name=game.name,
+            steam_appid=game.steam_appid,
+            header_image=game.header_image,
+            igdb_cover_url=game.igdb_cover_url,
+            igdb_artwork_url=game.igdb_artwork_url,
+            igdb_artwork_width=game.igdb_artwork_width,
+            igdb_artwork_height=game.igdb_artwork_height,
+            platform=canon,
+            console_platform=src.platform if canon == "playstation" else None,
+            achievements_unlocked=ach_unlocked,
+            achievements_total=ach_total,
+            completion_pct=completion_pct,
+            base_unlocked=base_unlocked,
+            base_total=base_total,
+            dlc_unlocked=dlc_unlocked,
+            dlc_total=dlc_total,
+            dlc_sets_count=dlc_sets_count,
+            points_earned=src.points_earned,
+            points_total=src.points_total,
+            mythic_unlocked=mythic_unlocked,
+            platinum=plat,
+            gold=gold,
+            silver=silver,
+            bronze=bronze,
+            rare_count=rare_count,
+            base_100=base_100,
+            dlc_sets_done=dlc_sets_done,
+            latest_unlocked_at=latest_unlocked_at,
+        )
+        all_cards.append(card)
+
+    xb_summary.milestone_target = _next_gamerscore_milestone(xb_summary.total_gamerscore)
+
+    filtered_cards = (
+        [c for c in all_cards if c.platform == platform] if platform else all_cards
+    )
+    filtered_cards.sort(
+        key=lambda c: (
+            c.latest_unlocked_at is not None,
+            c.latest_unlocked_at.timestamp() if c.latest_unlocked_at is not None else 0.0,
+            c.completion_pct,
+            c.name.lower(),
+        ),
+        reverse=True,
+    )
+
+    total_games = len(filtered_cards)
+    start = (page - 1) * page_size
+    page_cards = filtered_cards[start : start + page_size]
+
+    dated_candidates = [c for c in highlight_candidates if c[0].unlocked_at is not None]
+    latest_hl = None
+    if dated_candidates:
+        latest_ach, latest_game, latest_plat = max(
+            dated_candidates,
+            key=lambda item: _as_utc(item[0].unlocked_at) or datetime.min.replace(tzinfo=timezone.utc),
+        )
+        latest_hl = _build_highlight(latest_ach, latest_game, latest_plat)
+
+    rare_candidates = [c for c in highlight_candidates if c[0].rarity_pct is not None]
+    rarest_hl = None
+    if rare_candidates:
+        rarest_ach, rarest_game, rarest_plat = min(
+            rare_candidates,
+            key=lambda item: float(item[0].rarity_pct) if item[0].rarity_pct is not None else 101.0,
+        )
+        rarest_hl = _build_highlight(rarest_ach, rarest_game, rarest_plat)
+
+    return AchievementsHubResponse(
+        active_platform=platform,
+        summaries=AchievementSummaries(
+            playstation=ps_summary,
+            xbox=xb_summary,
+            steam=st_summary,
+        ),
+        highlights=AchievementHighlights(
+            latest=latest_hl,
+            rarest=rarest_hl,
+        ),
+        games=page_cards,
+        total_games=total_games,
+        page=page,
+        page_size=page_size,
+    )
