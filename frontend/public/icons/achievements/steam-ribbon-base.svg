@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Steam Base 100% Ribbon">
+  <defs>
+    <radialGradient id="st-base-glow" cx="50%" cy="38%" r="44%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#0369a1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="st-base-tail" x1="20" y1="36" x2="44" y2="59" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="st-base-disc" x1="16" y1="8" x2="48" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="45%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0369a1"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="26" r="24" fill="url(#st-base-glow)"/>
+  <path d="M23 36L16 58L24.5 53.5L28 59L31.5 39" fill="url(#st-base-tail)"/>
+  <path d="M41 36L48 58L39.5 53.5L36 59L32.5 39" fill="url(#st-base-tail)"/>
+  <circle cx="32" cy="25" r="18" fill="url(#st-base-disc)" stroke="#e0f2fe" stroke-opacity="0.7" stroke-width="1.2" stroke-dasharray="5 2.4"/>
+  <circle cx="32" cy="25" r="13.8" fill="#075985" stroke="#bae6fd" stroke-opacity="0.55" stroke-width="1"/>
+  <polygon points="32,14.5 34.9,20.8 41.8,21.5 36.6,26.1 38.1,32.8 32,29.3 25.9,32.8 27.4,26.1 22.2,21.5 29.1,20.8" fill="#e0f2fe"/>
+</svg>
