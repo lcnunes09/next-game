@@ -72,3 +72,4 @@ Today there is no way in the UI (or API) for the user to manually merge two libr
 | Date | Change |
 |---|---|
 | 2026-12-29 | Spec drafted and moved to `in-progress` for Phase 1 (manual merge API + UI reusing `services/game_merge.py`). |
+| 2026-12-30 | Follow-up safety, split/unlink, and undo shipped in `specs/merge-safety-and-undo.md` (PRs #484–#489). |

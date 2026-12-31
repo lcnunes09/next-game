@@ -1,6 +1,6 @@
 # Spec: Merge Safety, Split & Undo
 
-> **Status**: `evolving`
+> **Status**: `done`
 > **Area**: `full-stack` (`backend/models.py`, `backend/alembic/versions/0083_merge_history.py`, `backend/services/game_merge.py`, `backend/api/library.py`, `backend/schemas.py`, `frontend/lib/api.ts`, `frontend/types/index.ts`, `frontend/components/MergeGameDialog.tsx`, `frontend/components/GameDetailModal.tsx`, `frontend/app/(app)/library/page.tsx`, `frontend/app/(app)/settings/`)
 > **Last updated**: 2026-12-30
 
@@ -14,7 +14,7 @@ This spec introduces three independent safety and recovery layers — each shipp
 
 1. **Stronger conflict friction** in `MergeGameDialog` so a user cannot accidentally click through a `same_platform_conflict` warning without seeing both conflicting IDs and explicitly acknowledging them.
 2. **Split / unlink duplicate platform ID** so an accidentally combined entry holding multiple `game_platform_refs` rows for the same platform can release the extra ID and let the next platform sync recreate it as its own card.
-3. **Merge history snapshot & one-click Undo** so every manual merge records a restorable snapshot inside the same database transaction and can be undone from either a post-merge banner in Library or a **Recent Merges** list in Settings.
+3. **Merge history snapshot & one-click Undo** so every manual merge records a restorable snapshot inside the same database transaction and can be undone from either the persistent **Undo merge** control inside `GameDetailModal` (with a lightweight post-merge toast on `/library`) or a **Recent Merges** list in Settings.
 
 ---
 
@@ -23,27 +23,27 @@ This spec introduces three independent safety and recovery layers — each shipp
 ### Must-have
 
 #### Phase 1 — Stronger conflict friction in `MergeGameDialog` (frontend only)
-- [ ] When `POST /api/library/merge` returns HTTP `409` with `detail.code === "same_platform_conflict"`, parse and display:
+- [x] When `POST /api/library/merge` returns HTTP `409` with `detail.code === "same_platform_conflict"`, parse and display:
   - The conflicting platform name (human-readable via `platformConfig(platform)?.label ?? platform`).
   - Both sets of conflicting `platform_game_id` values clearly (side-by-side or bulleted, matching keep/merge).
   - Fall back gracefully to the existing `detail.message` text if the backend message format cannot be parsed.
-- [ ] Display an explicit acknowledgement checkbox (for example: *"I understand these are separate entries on \<platform\> and merging deletes one"*).
-- [ ] Keep the **Merge anyway** button disabled until that checkbox is checked.
-- [ ] Reset the acknowledgement checkbox (and clear conflict state) whenever the user swaps keep/merge, selects a different candidate game, or closes/reopens the dialog.
+- [x] Display an explicit acknowledgement checkbox (for example: *"I understand these are separate entries on \<platform\> and merging deletes one"*).
+- [x] Keep the **Merge anyway** button disabled until that checkbox is checked.
+- [x] Reset the acknowledgement checkbox (and clear conflict state) whenever the user swaps keep/merge, selects a different candidate game, or closes/reopens the dialog.
 
 #### Phase 2 — Split / unlink duplicate platform ID (backend + frontend, no migration)
-- [ ] Expose a game's `game_platform_refs` rows for the detail view so the UI knows when a game holds more than one ref for the same platform (for example, `CUSA19500_00` and `NPWR20850_00` on `playstation`).
-- [ ] Add `DELETE /api/library/game/{game_id}/platform-refs/{ref_id}` (scoped to `current_user`, owning the game in their library):
+- [x] Expose a game's `game_platform_refs` rows for the detail view so the UI knows when a game holds more than one ref for the same platform (for example, `CUSA19500_00` and `NPWR20850_00` on `playstation`).
+- [x] Add `DELETE /api/library/game/{game_id}/platform-refs/{ref_id}` (scoped to `current_user`, owning the game in their library):
   - Returns `404` if the game is not in the user's library or the `ref_id` does not belong to `game_id`.
   - Refuses to delete the last remaining `GamePlatformRef` for that platform on the game (returns `409` with a clear message explaining at least one ID must remain per platform).
   - Deletes only that single extra `GamePlatformRef` row, commits, and calls `library_changed(user.id)`.
   - Returns a response payload confirming the removed `platform` / `platform_game_id` and a message stating the next platform sync will recreate it as its own library entry.
-- [ ] In `GameDetailModal`, show a subtle **Split / Unlink** control only when a game has `> 1` `GamePlatformRef` row for the same platform.
+- [x] In `GameDetailModal`, show a subtle **Split / Unlink** control only when a game has `> 1` `GamePlatformRef` row for the same platform.
   - Clicking **Unlink** on a specific extra ID opens a confirmation step explaining that unlinking removes that ID from this game so the next platform sync recreates it as a separate card, and that it **does not restore manual notes, ratings, or review text** from before a merge.
   - After confirmation succeeds, update modal/parent state and show a toast prompting the user to run a platform sync.
 
 #### Phase 3 — Merge history snapshot & one-click Undo (migration + backend + frontend)
-- [ ] Add a `merge_history` table via Alembic migration **`0083_merge_history.py`** (`down_revision = "0082"` — the current HEAD in `backend/alembic/versions/`):
+- [x] Add a `merge_history` table via Alembic migration **`0083_merge_history.py`** (`down_revision = "0082"` — the current HEAD in `backend/alembic/versions/`):
   - `id` (Integer PK)
   - `user_id` (Integer FK -> `users.id` ON DELETE CASCADE, indexed, non-null)
   - `winner_game_id` (Integer, non-null — plain integer, not a cascading FK, so history survives if the winner is later deleted or merged again)
@@ -61,9 +61,9 @@ This spec introduces three independent safety and recovery layers — each shipp
     - Surviving `UserGame` fields overwritten during merge (`status`, `status_locked`, `status_updated_at`, `is_favorite`, `personal_rating`, `notes`, `hidden`)
   - `created_at` (DateTime UTC, non-null, indexed)
   - `undone_at` (DateTime UTC, nullable)
-- [ ] Record a `merge_history` row inside the **same database transaction** before `db.delete(loser)` on manual merges (`POST /api/library/merge`). If the merge rolls back, no history row is persisted.
-- [ ] Add `GET /api/library/merges` (scoped to `current_user`, optional `include_undone: bool = False`, bounded `limit` default 20 / max 100) returning recent merges ordered newest-first (`id`, `winner_game_id`, `loser_game_id`, `winner_name`, `loser_name`, `merge_source`, `created_at`, `undone_at`, `can_undo`).
-- [ ] Add `POST /api/library/merges/{merge_id}/undo` (scoped to `current_user`):
+- [x] Record a `merge_history` row inside the **same database transaction** before `db.delete(loser)` on manual merges (`POST /api/library/merge`). If the merge rolls back, no history row is persisted.
+- [x] Add `GET /api/library/merges` (scoped to `current_user`, optional `include_undone: bool = False`, optional `winner_game_id: int | None = None`, bounded `limit` default 20 / max 100) returning recent merges ordered newest-first (`id`, `winner_game_id`, `loser_game_id`, `winner_name`, `loser_name`, `merge_source`, `created_at`, `undone_at`, `can_undo`).
+- [x] Add `POST /api/library/merges/{merge_id}/undo` (scoped to `current_user`):
   - Returns `404` if `merge_id` does not exist or belongs to a different user.
   - Returns `409` if `undone_at` is already set (`already_undone`).
   - Returns `409` with a clear error if undo cannot safely complete:
@@ -80,11 +80,11 @@ This spec introduces three independent safety and recovery layers — each shipp
     7. Marks `undone_at = now(UTC)` on the `merge_history` row.
   - Calls `library_changed(user.id)` after commit.
   - Returns both restored/updated `UserGameRead` entries plus undo status.
-- [ ] Frontend:
+- [x] Frontend:
   - In `GameDetailModal`, show reversible merges targeting the open game persistently alongside **Split / Unlink duplicate platform IDs** (and show the block when either exists) with an **Undo merge** button wired to `POST /api/library/merges/{merge_id}/undo`.
   - After a manual merge succeeds on the Library page, show a lightweight toast pointing the user to the game's details or Settings (no ephemeral top-of-page banner).
   - Add a **Recent Merges** list in Settings displaying recent merges (names, date, source, undone badge) with an **Undo** button for reversible entries.
-- [ ] Security & privacy:
+- [x] Security & privacy:
   - `snapshot_json` must never contain secrets, OAuth tokens, cookies, API keys, or binary blobs (no `platform_accounts` data is snapshotted).
   - All merge history and undo endpoints strictly enforce `current_user.id == MergeHistory.user_id`.
 
@@ -200,7 +200,7 @@ Each phase maps to **one focused PR**. Phases 1 and 2 are independent of each ot
 
 ### Phase 3 — Merge history snapshot & one-click Undo
 
-**Goal**: Record a restorable snapshot of every manual merge in the same DB transaction and provide one-click undo via API, Library post-merge toast/banner, and Settings **Recent Merges** list.
+**Goal**: Record a restorable snapshot of every manual merge in the same DB transaction and provide one-click undo via API, `GameDetailModal` (with a lightweight post-merge toast on `/library`), and Settings **Recent Merges** list.
 
 **Changes**:
 - `backend/models.py`:
@@ -226,12 +226,14 @@ Each phase maps to **one focused PR**. Phases 1 and 2 are independent of each ot
   - Add a configurable **Merge history retention (days)** setting on the user profile (default `90`, `0` = never prune) exposed in Settings, and prune expired `merge_history` rows (where `created_at < now - retention_days`).
 - `backend/api/library.py`:
   - Wire `record_merge_history` into `POST /api/library/merge` within the same `db.commit()` transaction.
-  - Add `GET /api/library/merges` (`include_undone: bool = False`, `limit: int = Query(20, ge=1, le=100)`).
+  - Add `GET /api/library/merges` (`include_undone: bool = False`, `winner_game_id: int | None = None`, `limit: int = Query(20, ge=1, le=100)`).
   - Add `POST /api/library/merges/{merge_id}/undo`.
 - `frontend/types/index.ts` & `frontend/lib/api.ts`:
   - Add `MergeHistoryEntry`, `UndoMergeResponse`, `getRecentMerges(opts)`, `undoLibraryMerge(mergeId)`.
+- `frontend/components/GameDetailModal.tsx`:
+  - Show reversible merges targeting the open game persistently alongside **Split / Unlink duplicate platform IDs** with an **Undo merge** button wired to `undoLibraryMerge`.
 - `frontend/app/(app)/library/page.tsx`:
-  - After `onMerge`, display a dismissible banner/toast with an **Undo** button when a `merge_id` is available; clicking it calls `undoLibraryMerge`, refreshes the library/stats, and confirms both entries are restored.
+  - After `onMerge`, display a lightweight toast pointing the user to the game's details or Settings (no ephemeral top-of-page banner), and refresh library/stats when undo succeeds.
 - `frontend/app/(app)/settings/` (Settings tab):
   - Add a **Recent Merges** section listing recent merges (winner/loser names, timestamp, manual/auto badge, undone status) with an **Undo** button for reversible rows and clear error toasts for `409` cases.
 
@@ -271,3 +273,4 @@ All open questions resolved on 2026-12-30:
 | 2026-12-30 | Spec approved; recorded Phase 3 decisions (manual-only snapshotting, `LibraryMergeResponse` with `merge_id`, configurable retention pruning in Settings) | owner |
 | 2026-12-30 | Phase 3 implemented: `users.merge_history_retention_days` + `merge_history` table (`0083_merge_history.py`), manual merge snapshotting/pruning/undo endpoints, Library post-merge Undo banner, and Settings Recent Merges card | builder |
 | 2026-12-30 | Phase 3 refinement: move **Undo merge** out of the ephemeral top-of-page banner on `/library` into `GameDetailModal` persistently alongside **Split / Unlink duplicate platform IDs**; add optional `winner_game_id` filter to `GET /api/library/merges`; replace `/library` post-merge banner with a lightweight toast | builder |
+| 2026-12-30 | Closed out spec as `done` across merged PRs #484 (`feat/merge-conflict-friction`), #485 (`fix/merge-dialog-conflict-polish`), #486 (`feat/split-platform-refs`), #487 (`feat/merge-history-undo`), #488 (`feat/modal-undo-merge`), and #489 (`fix/modal-undo-polish`) | release-keeper |
