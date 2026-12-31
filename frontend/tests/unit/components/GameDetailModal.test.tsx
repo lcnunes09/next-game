@@ -53,6 +53,12 @@ vi.mock("@/lib/api", async () => {
     unlinkPlatformRef: vi.fn(),
     getRecentMerges: vi.fn().mockResolvedValue([]),
     undoLibraryMerge: vi.fn(),
+    getGameAchievements: vi.fn().mockResolvedValue({
+      game_id: 1,
+      has_achievement_system: false,
+      is_switch_only: false,
+      platforms: [],
+    }),
     getReviewForGame: vi.fn().mockRejectedValue(new Error("404")),
     createReview: vi.fn(),
     updateReview: vi.fn(),
@@ -129,10 +135,16 @@ describe("GameDetailModal", () => {
     // resetAllMocks wipes the module-level default set in vi.mock above —
     // re-establish it so the background-enrichment effect (unrelated to
     // what most tests exercise) resolves quietly instead of throwing.
-    const { apiFetch, getReviewForGame, updateUserGame, getGamePlatformRefs, getRecentMerges } = await import("@/lib/api")
+    const { apiFetch, getReviewForGame, updateUserGame, getGamePlatformRefs, getRecentMerges, getGameAchievements } = await import("@/lib/api")
     ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({})
     ;(getReviewForGame as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("404"))
     ;(getGamePlatformRefs as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(getGameAchievements as ReturnType<typeof vi.fn>).mockResolvedValue({
+      game_id: 1,
+      has_achievement_system: false,
+      is_switch_only: false,
+      platforms: [],
+    })
     ;(getRecentMerges as ReturnType<typeof vi.fn>).mockResolvedValue([])
     // Default resolution so an auto-save incidental to a test that isn't
     // about saving (or the flush-on-unmount effect, at teardown) doesn't
@@ -304,10 +316,146 @@ describe("GameDetailModal", () => {
     expect(screen.getByText("2013")).toBeInTheDocument()
   })
 
-  it("shows achievement progress bar when achievement_count > 0", () => {
+  it("shows platform-native achievement strip when achievement detail loads", async () => {
+    const { getGameAchievements } = await import("@/lib/api")
+    vi.mocked(getGameAchievements).mockResolvedValueOnce({
+      game_id: 1,
+      has_achievement_system: true,
+      is_switch_only: false,
+      platforms: [
+        {
+          source_id: 10,
+          platform: "steam",
+          console_platform: null,
+          achievements_unlocked: 5,
+          achievements_total: 10,
+          completion_pct: 50,
+          points_earned: null,
+          points_total: null,
+          mythic_unlocked: false,
+          mythic_unlocked_at: null,
+          platinum: 0,
+          gold: 0,
+          silver: 0,
+          bronze: 0,
+          rare_count: 1,
+          base_unlocked: 0,
+          base_total: 0,
+          dlc_unlocked: 0,
+          dlc_total: 0,
+          dlc_sets_count: 0,
+          dlc_sets_done: 0,
+          base_100: false,
+          latest_achievement: null,
+          rarest_achievement: null,
+          has_set_grouping: false,
+          sets: [],
+          achievements: [],
+        },
+      ],
+    })
     renderModal(makeUserGame({ achievement_count: 10, achievement_unlocked: 5 }))
-    expect(screen.getByText("Achievements")).toBeInTheDocument()
-    expect(screen.getByText("5/10")).toBeInTheDocument()
+    expect(await screen.findByText("Sets / Completion")).toBeInTheDocument()
+    expect(screen.getByText("5 / 10")).toBeInTheDocument()
+    expect(screen.getByText("50%")).toBeInTheDocument()
+  })
+
+  it("clears stale achievement detail and ignores late responses on rapid game switch", async () => {
+    const { getGameAchievements } = await import("@/lib/api")
+    let resolveGame1!: (val: import("@/types").GameAchievementsDetailResponse) => void
+    let resolveGame2!: (val: import("@/types").GameAchievementsDetailResponse) => void
+    vi.mocked(getGameAchievements)
+      .mockImplementationOnce(() => new Promise((r) => { resolveGame1 = r }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveGame2 = r }))
+
+    const game1 = makeUserGame({ id: 1, game: { ...makeUserGame().game, id: 1, name: "Game One" }, achievement_count: 10 })
+    const game2 = makeUserGame({ id: 2, game: { ...makeUserGame().game, id: 2, name: "Game Two" }, achievement_count: 5 })
+
+    const { rerender } = render(<GameDetailModal userGame={game1} open={true} onOpenChange={vi.fn()} />)
+    rerender(<GameDetailModal userGame={game2} open={true} onOpenChange={vi.fn()} />)
+
+    await act(async () => {
+      resolveGame2({
+        game_id: 2,
+        has_achievement_system: true,
+        is_switch_only: false,
+        platforms: [
+          {
+            source_id: 20,
+            platform: "xbox",
+            console_platform: null,
+            achievements_unlocked: 5,
+            achievements_total: 5,
+            completion_pct: 100,
+            points_earned: 1000,
+            points_total: 1000,
+            mythic_unlocked: true,
+            mythic_unlocked_at: "2026-01-10T00:00:00Z",
+            platinum: 0,
+            gold: 0,
+            silver: 0,
+            bronze: 0,
+            rare_count: 0,
+            base_unlocked: 5,
+            base_total: 5,
+            dlc_unlocked: 0,
+            dlc_total: 0,
+            dlc_sets_count: 0,
+            dlc_sets_done: 0,
+            base_100: true,
+            latest_achievement: null,
+            rarest_achievement: null,
+            has_set_grouping: false,
+            sets: [],
+            achievements: [],
+          },
+        ],
+      })
+    })
+    expect(await screen.findByText("Mythic Achievement")).toBeInTheDocument()
+
+    await act(async () => {
+      resolveGame1({
+        game_id: 1,
+        has_achievement_system: true,
+        is_switch_only: false,
+        platforms: [
+          {
+            source_id: 10,
+            platform: "playstation",
+            console_platform: "ps5",
+            achievements_unlocked: 1,
+            achievements_total: 10,
+            completion_pct: 10,
+            points_earned: null,
+            points_total: null,
+            mythic_unlocked: false,
+            mythic_unlocked_at: null,
+            platinum: 0,
+            gold: 0,
+            silver: 0,
+            bronze: 1,
+            rare_count: 0,
+            base_unlocked: 1,
+            base_total: 10,
+            dlc_unlocked: 0,
+            dlc_total: 0,
+            dlc_sets_count: 0,
+            dlc_sets_done: 0,
+            base_100: false,
+            latest_achievement: null,
+            rarest_achievement: null,
+            has_set_grouping: false,
+            sets: [],
+            achievements: [],
+          },
+        ],
+      })
+    })
+
+    // Late Game 1 PlayStation response must NOT overwrite Game 2's Xbox strip.
+    expect(screen.getByText("Mythic Achievement")).toBeInTheDocument()
+    expect(screen.queryByText("Platinum Status")).not.toBeInTheDocument()
   })
 
   it("clicking a status button marks it as active (ring class applied)", async () => {

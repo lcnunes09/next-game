@@ -854,3 +854,68 @@ export interface AchievementsHubResponse {
   page: number
   page_size: number
 }
+
+export interface AchievementRowDetail {
+  id: number
+  external_key: string
+  name: string
+  description: string | null
+  unlocked: boolean
+  unlocked_at: string | null
+  trophy_type: string | null
+  trophy_group_id: string | null
+  rarity_pct: number | null
+  points: number | null
+  is_rare: boolean | null
+  is_base_game: boolean | null
+  set_id: string | null
+  set_name: string | null
+  icon_url: string | null
+}
+
+export interface AchievementSetGroup {
+  set_id: string
+  set_name: string
+  is_base_game: boolean
+  unlocked: number
+  total: number
+  completion_pct: number
+  achievements: AchievementRowDetail[]
+}
+
+export interface GameAchievementPlatformDetail {
+  source_id: number
+  platform: HubPlatform
+  console_platform: string | null
+  achievements_unlocked: number
+  achievements_total: number
+  completion_pct: number
+  points_earned: number | null
+  points_total: number | null
+  mythic_unlocked: boolean
+  mythic_unlocked_at: string | null
+  platinum: number
+  gold: number
+  silver: number
+  bronze: number
+  rare_count: number
+  base_unlocked: number
+  base_total: number
+  dlc_unlocked: number
+  dlc_total: number
+  dlc_sets_count: number
+  dlc_sets_done: number
+  base_100: boolean
+  latest_achievement: AchievementRowDetail | null
+  rarest_achievement: AchievementRowDetail | null
+  has_set_grouping: boolean
+  sets: AchievementSetGroup[]
+  achievements: AchievementRowDetail[]
+}
+
+export interface GameAchievementsDetailResponse {
+  game_id: number
+  has_achievement_system: boolean
+  is_switch_only: boolean
+  platforms: GameAchievementPlatformDetail[]
+}

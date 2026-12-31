@@ -1,4 +1,4 @@
-import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse } from "@/types"
+import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse, GameAchievementsDetailResponse } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -1153,4 +1153,8 @@ export function getAchievementsHub(opts: {
   if (opts.pageSize) params.set("page_size", String(opts.pageSize))
   const qs = params.toString()
   return apiFetch<AchievementsHubResponse>(`/api/achievements/hub${qs ? `?${qs}` : ""}`)
+}
+
+export function getGameAchievements(gameId: number): Promise<GameAchievementsDetailResponse> {
+  return apiFetch<GameAchievementsDetailResponse>(`/api/achievements/game/${gameId}`)
 }
