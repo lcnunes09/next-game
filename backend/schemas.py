@@ -1175,3 +1175,103 @@ class NotebookExportPayloadRead(BaseModel):
     total_bytes: int
     part_count: int
     files: List[NotebookExportFileContent]
+
+
+# ── Trophies & Achievements Hub (specs/achievements-hub.md Phase 2) ─────
+
+class PlayStationAchievementSummary(BaseModel):
+    trophy_level: Optional[int] = None
+    platinum: int = 0
+    gold: int = 0
+    silver: int = 0
+    bronze: int = 0
+    total_trophies: int = 0
+    dlc_sets_done: int = 0
+    game_count: int = 0
+
+
+class XboxAchievementSummary(BaseModel):
+    total_gamerscore: int = 0
+    milestone_target: int = 1000
+    total_achievements: int = 0
+    mythic_count: int = 0
+    game_count: int = 0
+
+
+class SteamAchievementSummary(BaseModel):
+    base_100_count: int = 0
+    dlc_sets_done: int = 0
+    sets_total: int = 0
+    rare_count: int = 0
+    total_achievements: int = 0
+    game_count: int = 0
+
+
+class AchievementSummaries(BaseModel):
+    playstation: PlayStationAchievementSummary
+    xbox: XboxAchievementSummary
+    steam: SteamAchievementSummary
+
+
+class AchievementHighlight(BaseModel):
+    achievement_id: int
+    game_id: int
+    game_name: str
+    platform: Literal["playstation", "xbox", "steam"]
+    name: str
+    description: Optional[str] = None
+    rarity_pct: Optional[float] = None
+    points: Optional[int] = None
+    trophy_type: Optional[str] = None
+    unlocked_at: Optional[datetime] = None
+    icon_url: Optional[str] = None
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+
+
+class AchievementHighlights(BaseModel):
+    latest: Optional[AchievementHighlight] = None
+    rarest: Optional[AchievementHighlight] = None
+
+
+class AchievementGameCard(BaseModel):
+    game_id: int
+    user_game_id: int
+    name: str
+    steam_appid: Optional[int] = None
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+    igdb_artwork_url: Optional[str] = None
+    igdb_artwork_width: Optional[int] = None
+    igdb_artwork_height: Optional[int] = None
+    platform: Literal["playstation", "xbox", "steam"]
+    console_platform: Optional[str] = None
+    achievements_unlocked: int = 0
+    achievements_total: int = 0
+    completion_pct: float = 0.0
+    base_unlocked: int = 0
+    base_total: int = 0
+    dlc_unlocked: int = 0
+    dlc_total: int = 0
+    dlc_sets_count: int = 0
+    points_earned: Optional[int] = None
+    points_total: Optional[int] = None
+    mythic_unlocked: bool = False
+    platinum: int = 0
+    gold: int = 0
+    silver: int = 0
+    bronze: int = 0
+    rare_count: int = 0
+    base_100: bool = False
+    dlc_sets_done: int = 0
+    latest_unlocked_at: Optional[datetime] = None
+
+
+class AchievementsHubResponse(BaseModel):
+    active_platform: Optional[Literal["playstation", "xbox", "steam"]] = None
+    summaries: AchievementSummaries
+    highlights: AchievementHighlights
+    games: List[AchievementGameCard]
+    total_games: int
+    page: int
+    page_size: int

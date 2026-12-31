@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Silver trophy">
+  <defs>
+    <linearGradient id="psn-silv-cup" x1="16" y1="10" x2="48" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="35%" stop-color="#cbd5e1"/>
+      <stop offset="72%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="psn-silv-base" x1="18" y1="47" x2="46" y2="57" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e2e8f0"/>
+      <stop offset="55%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 15H11.5C11 22.8 14.2 28.8 19.6 30.8" stroke="url(#psn-silv-cup)" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M46 15H52.5C53 22.8 49.8 28.8 44.4 30.8" stroke="url(#psn-silv-cup)" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M18 11H46V24C46 33 40 39.5 32 39.5C24 39.5 18 33 18 24V11Z" fill="url(#psn-silv-cup)" stroke="#f1f5f9" stroke-opacity="0.65" stroke-width="1"/>
+  <path d="M24 15C24 22.5 24.8 29 27.5 34" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M22 14H42" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M28.5 39H35.5L34.5 47H29.5L28.5 39Z" fill="url(#psn-silv-cup)"/>
+  <path d="M23 47H41L43.5 52.5H20.5L23 47Z" fill="url(#psn-silv-base)"/>
+  <rect x="18" y="52.5" width="28" height="4.5" rx="2.25" fill="url(#psn-silv-base)" stroke="#f1f5f9" stroke-opacity="0.3" stroke-width="0.75"/>
+</svg>

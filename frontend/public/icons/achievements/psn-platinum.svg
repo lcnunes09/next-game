@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Platinum trophy">
+  <defs>
+    <radialGradient id="psn-plat-glow" cx="50%" cy="38%" r="42%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.55"/>
+      <stop offset="65%" stop-color="#3b82f6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="psn-plat-metal" x1="16" y1="8" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="28%" stop-color="#dbeafe"/>
+      <stop offset="56%" stop-color="#94a3b8"/>
+      <stop offset="82%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <linearGradient id="psn-plat-core" x1="22" y1="14" x2="42" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#eff6ff"/>
+      <stop offset="45%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="psn-plat-base" x1="20" y1="48" x2="44" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e2e8f0"/>
+      <stop offset="50%" stop-color="#94a3b8"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="28" r="24" fill="url(#psn-plat-glow)"/>
+  <path d="M18 15H11C10.5 23 13.8 29.2 19.5 31.2" stroke="url(#psn-plat-metal)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 15H53C53.5 23 50.2 29.2 44.5 31.2" stroke="url(#psn-plat-metal)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 11H46V24C46 33 40 39.5 32 39.5C24 39.5 18 33 18 24V11Z" fill="url(#psn-plat-metal)" stroke="#f8fafc" stroke-opacity="0.65" stroke-width="1"/>
+  <ellipse cx="32" cy="24" rx="7.5" ry="9" fill="url(#psn-plat-core)" opacity="0.9"/>
+  <ellipse cx="29" cy="19.5" rx="2.4" ry="4.2" fill="#ffffff" opacity="0.7" transform="rotate(-14 29 19.5)"/>
+  <path d="M22 14H42" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M28.5 39H35.5L34.5 47H29.5L28.5 39Z" fill="url(#psn-plat-metal)"/>
+  <path d="M23 47H41L43.5 52.5H20.5L23 47Z" fill="url(#psn-plat-base)"/>
+  <rect x="18" y="52.5" width="28" height="4.5" rx="2.25" fill="url(#psn-plat-base)" stroke="#f1f5f9" stroke-opacity="0.4" stroke-width="0.75"/>
+</svg>
