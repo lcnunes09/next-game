@@ -98,6 +98,8 @@ class GameRead(GameBase):
 # ── UserGame ──────────────────────────────────────────────────
 
 VALID_STATUSES = {"backlog", "playing", "played", "paused", "abandoned"}
+VALID_TROPHY_HUNT_GOALS = {"base", "full"}
+TrophyHuntGoal = Literal["base", "full"]
 
 class UserGameUpdate(BaseModel):
     status: Optional[str] = None
@@ -112,6 +114,8 @@ class UserGameUpdate(BaseModel):
     notes: Optional[str] = None
     hidden: Optional[bool] = None
     is_favorite: Optional[bool] = None
+    trophy_hunting: Optional[bool] = None
+    trophy_hunt_goal: Optional[TrophyHuntGoal] = None
 
 
 class LibraryMergeRequest(BaseModel):
@@ -182,6 +186,8 @@ class UserGameRead(BaseModel):
     status_locked: bool = False
     hidden: bool = False
     is_favorite: bool = False
+    trophy_hunting: bool = False
+    trophy_hunt_goal: Optional[TrophyHuntGoal] = None
     personal_rating: Optional[int] = None
     notes: Optional[str] = None
     last_played: Optional[datetime] = None
@@ -1267,10 +1273,31 @@ class AchievementGameCard(BaseModel):
     latest_unlocked_at: Optional[datetime] = None
 
 
+class ActiveTrophyHunt(BaseModel):
+    game_id: int
+    user_game_id: int
+    name: str
+    steam_appid: Optional[int] = None
+    header_image: Optional[str] = None
+    igdb_cover_url: Optional[str] = None
+    platform: Literal["playstation", "xbox", "steam"]
+    console_platform: Optional[str] = None
+    trophy_hunt_goal: TrophyHuntGoal = "full"
+    achievements_unlocked: int = 0
+    achievements_total: int = 0
+    remaining_count: int = 0
+    completion_pct: float = 0.0
+    base_unlocked: int = 0
+    base_total: int = 0
+    dlc_unlocked: int = 0
+    dlc_total: int = 0
+
+
 class AchievementsHubResponse(BaseModel):
     active_platform: Optional[Literal["playstation", "xbox", "steam"]] = None
     summaries: AchievementSummaries
     highlights: AchievementHighlights
+    active_hunts: List[ActiveTrophyHunt] = []
     games: List[AchievementGameCard]
     total_games: int
     page: int
