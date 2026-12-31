@@ -918,3 +918,13 @@ class TestTrophyMetadataCapture:
 
         assert result["trophy_level"] is None
         assert len(result["titles"]) == 1
+
+    def test_fetch_library_propagates_guard_stop_from_trophy_summary(self, monkeypatch):
+        class _RateLimitedSummaryClient(_FakeClient):
+            def trophy_summary(self):
+                raise psn_rate_limit.PSNRateLimitExceeded("budget exhausted")
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_RateLimitedSummaryClient()))
+
+        with pytest.raises(psn.PSNBudgetStopped):
+            psn.fetch_library("fake-npsso")
