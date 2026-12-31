@@ -413,7 +413,12 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       const patch = buildFieldsPatch(fields, lastSavedFieldsRef.current)
       if (Object.keys(patch).length === 0) return
       if (!userGame || !game) return
-      updateUserGame(game.id, patch).catch((error) => console.error("Failed to save changes on close:", error))
+      const touchedHunt = "trophy_hunting" in patch || "trophy_hunt_goal" in patch
+      updateUserGame(game.id, patch)
+        .then(() => {
+          if (touchedHunt) onLibraryChanged?.()
+        })
+        .catch((error) => console.error("Failed to save changes on close:", error))
     }
     // Keyed on game.id, not []: this modal is one persistent instance
     // reused across different games (no `key` prop at the call site), so

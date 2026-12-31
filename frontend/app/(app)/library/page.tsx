@@ -737,7 +737,7 @@ export default function LibraryPage() {
                   icon={Gamepad2}
                   title="No games found"
                   description={
-                    filters.search || filters.status
+                    filters.search || filters.status || filters.trophy_hunt_only || filters.favorites_only
                       ? "Try adjusting your filters."
                       : "Your library is empty. Click Sync Steam to import it."
                   }

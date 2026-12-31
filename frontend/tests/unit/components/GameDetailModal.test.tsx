@@ -118,15 +118,17 @@ function makeUserGame(overrides: Partial<UserGame> = {}): UserGame {
 function renderModal(userGame: UserGame | null, open = true) {
   const onOpenChange = vi.fn()
   const onUpdate = vi.fn()
-  render(
+  const onLibraryChanged = vi.fn()
+  const result = render(
     <GameDetailModal
       userGame={userGame}
       open={open}
       onOpenChange={onOpenChange}
       onUpdate={onUpdate}
+      onLibraryChanged={onLibraryChanged}
     />
   )
-  return { onOpenChange, onUpdate }
+  return { onOpenChange, onUpdate, onLibraryChanged, ...result }
 }
 
 describe("GameDetailModal", () => {
@@ -2761,7 +2763,9 @@ describe("GameDetailModal", () => {
         makeUserGame({ status: "played", status_locked: true, trophy_hunting: true, trophy_hunt_goal: "full" })
       )
 
-      renderModal(makeUserGame({ status: "played", status_locked: true, trophy_hunting: false, trophy_hunt_goal: null }))
+      const { onLibraryChanged } = renderModal(
+        makeUserGame({ status: "played", status_locked: true, trophy_hunting: false, trophy_hunt_goal: null })
+      )
 
       const toggle = screen.getByRole("button", { name: /Trophy Hunt/i })
       expect(toggle).toHaveAttribute("aria-pressed", "false")
@@ -2777,6 +2781,7 @@ describe("GameDetailModal", () => {
           trophy_hunting: true,
           trophy_hunt_goal: "full",
         })
+        expect(onLibraryChanged).toHaveBeenCalledTimes(1)
       }, { timeout: 2000 })
     })
 
@@ -2786,7 +2791,9 @@ describe("GameDetailModal", () => {
         makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "base" })
       )
 
-      renderModal(makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "full" }))
+      const { onLibraryChanged } = renderModal(
+        makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "full" })
+      )
 
       await userEvent.click(screen.getByRole("button", { name: "Base Game" }))
       expect(screen.getByRole("button", { name: "Base Game" })).toHaveAttribute("aria-pressed", "true")
@@ -2796,6 +2803,7 @@ describe("GameDetailModal", () => {
           trophy_hunting: true,
           trophy_hunt_goal: "base",
         })
+        expect(onLibraryChanged).toHaveBeenCalledTimes(1)
       }, { timeout: 2000 })
     })
 
@@ -2805,7 +2813,9 @@ describe("GameDetailModal", () => {
         makeUserGame({ status: "played", trophy_hunting: false, trophy_hunt_goal: null })
       )
 
-      renderModal(makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "base" }))
+      const { onLibraryChanged } = renderModal(
+        makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "base" })
+      )
 
       const toggle = screen.getByRole("button", { name: /Trophy Hunt/i })
       expect(toggle).toHaveAttribute("aria-pressed", "true")
@@ -2819,7 +2829,32 @@ describe("GameDetailModal", () => {
           trophy_hunting: false,
           trophy_hunt_goal: null,
         })
+        expect(onLibraryChanged).toHaveBeenCalledTimes(1)
       }, { timeout: 2000 })
+    })
+
+    it("calls onLibraryChanged when unmounting within the debounce window after toggling Trophy Hunt", async () => {
+      const { updateUserGame } = await import("@/lib/api")
+      ;(updateUserGame as ReturnType<typeof vi.fn>).mockResolvedValue(
+        makeUserGame({ status: "played", trophy_hunting: true, trophy_hunt_goal: "full" })
+      )
+
+      const { onLibraryChanged, unmount } = renderModal(
+        makeUserGame({ status: "played", trophy_hunting: false, trophy_hunt_goal: null })
+      )
+
+      await userEvent.click(screen.getByRole("button", { name: /Trophy Hunt/i }))
+      expect(updateUserGame).not.toHaveBeenCalled()
+
+      unmount()
+
+      await waitFor(() => {
+        expect(updateUserGame).toHaveBeenCalledWith(1, {
+          trophy_hunting: true,
+          trophy_hunt_goal: "full",
+        })
+        expect(onLibraryChanged).toHaveBeenCalledTimes(1)
+      })
     })
   })
 })

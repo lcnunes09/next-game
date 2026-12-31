@@ -326,7 +326,7 @@ describe("AchievementsPage", () => {
     mockGetAchievementsHub.mockResolvedValueOnce(
       makeHubFixture({
         active_hunts: [],
-    games: [],
+        games: [],
         total_games: 0,
         highlights: { latest: null, rarest: null },
       }),
@@ -430,7 +430,7 @@ describe("AchievementsPage", () => {
     const emptyPs = makeHubFixture({
       active_platform: "playstation",
       active_hunts: [],
-    games: [],
+      games: [],
       total_games: 0,
       highlights: { latest: null, rarest: null },
     })

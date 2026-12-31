@@ -188,4 +188,18 @@ describe("LibraryPage — Actively Playing and undated Playing triage", () => {
     expect(screen.getByRole("heading", { name: "Hunted Backlog" })).toBeInTheDocument()
     expect(screen.queryByRole("heading", { name: "Normal Game" })).not.toBeInTheDocument()
   })
+
+  it("shows filter empty-state copy when Trophy Hunt filter matches zero games", async () => {
+    vi.mocked(getLibrary).mockResolvedValue([
+      makeGame(1, "Normal Game", { status: "playing", trophy_hunting: false }),
+    ])
+
+    render(<LibraryPage />)
+
+    await screen.findByRole("heading", { name: "Normal Game" })
+    await userEvent.click(screen.getByRole("button", { name: /Trophy Hunt/i }))
+
+    expect(await screen.findByText("Try adjusting your filters.")).toBeInTheDocument()
+    expect(screen.queryByText(/Your library is empty/i)).not.toBeInTheDocument()
+  })
 })
