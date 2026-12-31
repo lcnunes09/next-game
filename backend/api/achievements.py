@@ -297,12 +297,11 @@ def get_achievements_hub(
     )
     filtered_cards.sort(
         key=lambda c: (
-            c.latest_unlocked_at is not None,
-            c.latest_unlocked_at.timestamp() if c.latest_unlocked_at is not None else 0.0,
-            c.completion_pct,
+            c.latest_unlocked_at is None,
+            -(c.latest_unlocked_at.timestamp() if c.latest_unlocked_at is not None else 0.0),
+            -c.completion_pct,
             c.name.lower(),
-        ),
-        reverse=True,
+        )
     )
 
     total_games = len(filtered_cards)

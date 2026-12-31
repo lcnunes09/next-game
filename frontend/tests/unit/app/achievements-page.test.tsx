@@ -6,6 +6,13 @@ import type { AchievementsHubResponse, UserGame } from "@/types"
 
 const mockGetAchievementsHub = vi.fn()
 const mockGetUserGame = vi.fn()
+const mockToastError = vi.fn()
+
+vi.mock("sonner", () => ({
+  toast: {
+    error: (...args: unknown[]) => mockToastError(...args),
+  },
+}))
 
 vi.mock("@/lib/api", () => ({
   getAchievementsHub: (...args: unknown[]) => mockGetAchievementsHub(...args),
@@ -343,5 +350,148 @@ describe("AchievementsPage", () => {
 
     expect(await screen.findByTestId("achievement-game-card-101")).toBeInTheDocument()
     expect(mockGetAchievementsHub).toHaveBeenCalledTimes(2)
+  })
+
+  it("opens GameDetailModal when a game card is clicked", async () => {
+    const user = userEvent.setup()
+    mockGetAchievementsHub.mockResolvedValueOnce(makeHubFixture())
+    mockGetUserGame.mockResolvedValueOnce({
+      id: 1,
+      game: { id: 101, name: "Hades" },
+    } as unknown as UserGame)
+
+    render(<AchievementsPage />)
+
+    const hadesCard = await screen.findByTestId("achievement-game-card-101")
+    await user.click(within(hadesCard).getByRole("button"))
+
+    await waitFor(() => {
+      expect(mockGetUserGame).toHaveBeenCalledWith(101)
+    })
+    expect(await screen.findByTestId("game-detail-modal")).toHaveTextContent("Hades")
+  })
+
+  it("shows an error toast when loading game details fails", async () => {
+    const user = userEvent.setup()
+    mockGetAchievementsHub.mockResolvedValueOnce(makeHubFixture())
+    mockGetUserGame.mockRejectedValueOnce(new Error("boom"))
+
+    render(<AchievementsPage />)
+
+    const hadesCard = await screen.findByTestId("achievement-game-card-101")
+    await user.click(within(hadesCard).getByRole("button"))
+
+    await waitFor(() => {
+      expect(mockToastError).toHaveBeenCalledWith("Couldn't load game details")
+    })
+    expect(screen.queryByTestId("game-detail-modal")).not.toBeInTheDocument()
+  })
+
+  it("appends the next page when Load more is clicked", async () => {
+    const user = userEvent.setup()
+    const base = makeHubFixture()
+    const page1 = makeHubFixture({
+      games: base.games.slice(0, 2),
+      total_games: 3,
+      page: 1,
+      page_size: 2,
+    })
+    const page2 = makeHubFixture({
+      games: base.games.slice(2, 3),
+      total_games: 3,
+      page: 2,
+      page_size: 2,
+    })
+
+    mockGetAchievementsHub
+      .mockResolvedValueOnce(page1)
+      .mockResolvedValueOnce(page2)
+
+    render(<AchievementsPage />)
+
+    expect(await screen.findByText("Showing 2 of 3")).toBeInTheDocument()
+    const loadMoreBtn = screen.getByRole("button", { name: /Load more/i })
+    await user.click(loadMoreBtn)
+
+    await waitFor(() => {
+      expect(mockGetAchievementsHub).toHaveBeenLastCalledWith({ platform: null, page: 2 })
+    })
+    expect(await screen.findByTestId("achievement-game-card-103")).toBeInTheDocument()
+    expect(screen.getByTestId("achievement-game-card-101")).toBeInTheDocument()
+    expect(screen.getByTestId("achievement-game-card-102")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Load more/i })).not.toBeInTheDocument()
+  })
+
+  it("shows platform-specific empty state when filtering to a platform with no games", async () => {
+    const user = userEvent.setup()
+    const allData = makeHubFixture()
+    const emptyPs = makeHubFixture({
+      active_platform: "playstation",
+      games: [],
+      total_games: 0,
+      highlights: { latest: null, rarest: null },
+    })
+
+    mockGetAchievementsHub
+      .mockResolvedValueOnce(allData)
+      .mockResolvedValueOnce(emptyPs)
+
+    render(<AchievementsPage />)
+
+    const summaries = await screen.findByRole("region", {
+      name: /Platform achievement summaries/i,
+    })
+    await user.click(within(summaries).getByRole("button", { name: /PlayStation/i }))
+
+    expect(await screen.findByText("No games found for PlayStation")).toBeInTheDocument()
+    expect(screen.queryByText(/No trophies or achievements synced yet/i)).not.toBeInTheDocument()
+  })
+
+  it("ignores stale responses when platform filters change rapidly", async () => {
+    const user = userEvent.setup()
+    const allData = makeHubFixture()
+
+    let resolvePs!: (value: AchievementsHubResponse) => void
+    const slowPsPromise = new Promise<AchievementsHubResponse>((resolve) => {
+      resolvePs = resolve
+    })
+
+    const steamOnly = makeHubFixture({
+      active_platform: "steam",
+      games: allData.games.filter((g) => g.platform === "steam"),
+      total_games: 1,
+    })
+    const psOnly = makeHubFixture({
+      active_platform: "playstation",
+      games: allData.games.filter((g) => g.platform === "playstation"),
+      total_games: 1,
+    })
+
+    mockGetAchievementsHub
+      .mockResolvedValueOnce(allData)
+      .mockReturnValueOnce(slowPsPromise)
+      .mockResolvedValueOnce(steamOnly)
+
+    render(<AchievementsPage />)
+
+    const summaries = await screen.findByRole("region", {
+      name: /Platform achievement summaries/i,
+    })
+
+    await user.click(within(summaries).getByRole("button", { name: /PlayStation/i }))
+    await user.click(within(summaries).getByRole("button", { name: /Steam/i }))
+
+    await waitFor(() => {
+      expect(mockGetAchievementsHub).toHaveBeenLastCalledWith({ platform: "steam" })
+    })
+    expect(await screen.findByTestId("achievement-game-card-101")).toBeInTheDocument()
+    expect(screen.queryByTestId("achievement-game-card-103")).not.toBeInTheDocument()
+
+    // Resolve the slower earlier PlayStation request — it must NOT overwrite Steam.
+    resolvePs(psOnly)
+    await waitFor(() => {
+      expect(screen.getByTestId("achievement-game-card-101")).toBeInTheDocument()
+      expect(screen.queryByTestId("achievement-game-card-103")).not.toBeInTheDocument()
+    })
   })
 })

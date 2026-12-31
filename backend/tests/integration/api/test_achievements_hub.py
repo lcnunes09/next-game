@@ -360,3 +360,37 @@ async def test_hub_invalid_platform_returns_422(client: AsyncClient, db):
 
     res = await client.get("/api/achievements/hub?platform=switch")
     assert res.status_code == 422
+
+
+async def test_hub_tie_breaker_sorts_alphabetically_and_paginates(client: AsyncClient, db):
+    user = make_user(db)
+
+    # Three Steam games with no unlock timestamps and identical completion_pct must sort A->Z.
+    for steam_appid, name in [(201, "Zelda-like Indie"), (202, "Alpha Indie"), (203, "Middle Indie")]:
+        g = make_game(db, steam_appid=steam_appid, name=name)
+        ug = make_user_game(db, user, g, status="backlog")
+        _add_source(
+            db,
+            ug,
+            "steam",
+            achievements_unlocked=5,
+            achievements_total=10,
+            completion_pct=50.0,
+        )
+    db.commit()
+
+    page1 = await client.get("/api/achievements/hub?page=1&page_size=2")
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert body1["total_games"] == 3
+    assert body1["page"] == 1
+    assert body1["page_size"] == 2
+    assert [g["name"] for g in body1["games"]] == ["Alpha Indie", "Middle Indie"]
+
+    page2 = await client.get("/api/achievements/hub?page=2&page_size=2")
+    assert page2.status_code == 200
+    body2 = page2.json()
+    assert body2["total_games"] == 3
+    assert body2["page"] == 2
+    assert body2["page_size"] == 2
+    assert [g["name"] for g in body2["games"]] == ["Zelda-like Indie"]

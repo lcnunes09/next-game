@@ -1,33 +1,51 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { RefreshCw, Trophy } from "lucide-react"
+import { toast } from "sonner"
 import { Skeleton } from "@/components/ui/skeleton"
 import { GameDetailModal } from "@/components/GameDetailModal"
 import { PlatformSummaryCards } from "@/components/achievements/PlatformSummaryCards"
 import { AchievementHighlightStrip } from "@/components/achievements/AchievementHighlightStrip"
 import { AchievementGameCard } from "@/components/achievements/AchievementGameCard"
 import { getAchievementsHub, getUserGame } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import type { AchievementsHubResponse, HubPlatform, UserGame } from "@/types"
+
+const PLATFORM_LABELS: Record<HubPlatform, string> = {
+  playstation: "PlayStation",
+  xbox: "Xbox",
+  steam: "Steam",
+}
 
 export default function AchievementsPage() {
   const [activePlatform, setActivePlatform] = useState<HubPlatform | null>(null)
   const [data, setData] = useState<AchievementsHubResponse | null>(null)
+  const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedUserGame, setSelectedUserGame] = useState<UserGame | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
+  const requestIdRef = useRef(0)
 
   const loadHub = useCallback(async (platform: HubPlatform | null) => {
+    const requestId = ++requestIdRef.current
     setLoading(true)
+    setLoadingMore(false)
     setError(null)
     try {
       const res = await getAchievementsHub({ platform })
+      if (requestId !== requestIdRef.current) return
       setData(res)
+      setPage(res.page)
     } catch {
+      if (requestId !== requestIdRef.current) return
       setError("Could not load your trophies and achievements.")
     } finally {
-      setLoading(false)
+      if (requestId === requestIdRef.current) {
+        setLoading(false)
+      }
     }
   }, [])
 
@@ -39,13 +57,41 @@ export default function AchievementsPage() {
     setActivePlatform((prev) => (prev === platform ? null : platform))
   }
 
+  const handleLoadMore = async () => {
+    if (!data || loadingMore || loading || data.games.length >= data.total_games) return
+    const nextPage = page + 1
+    const requestId = ++requestIdRef.current
+    setLoadingMore(true)
+    setError(null)
+    try {
+      const res = await getAchievementsHub({ platform: activePlatform, page: nextPage })
+      if (requestId !== requestIdRef.current) return
+      setData((prev) =>
+        prev
+          ? {
+              ...res,
+              games: [...prev.games, ...res.games],
+            }
+          : res,
+      )
+      setPage(res.page)
+    } catch {
+      if (requestId !== requestIdRef.current) return
+      toast.error("Couldn't load more games")
+    } finally {
+      if (requestId === requestIdRef.current) {
+        setLoadingMore(false)
+      }
+    }
+  }
+
   const handleOpenGame = async (gameId: number) => {
     try {
       const ug = await getUserGame(gameId)
       setSelectedUserGame(ug)
       setModalOpen(true)
     } catch {
-      // Keep the grid usable if a single modal fetch fails.
+      toast.error("Couldn't load game details")
     }
   }
 
@@ -136,25 +182,51 @@ export default function AchievementsPage() {
             <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-bg-border bg-bg-card p-12 text-center">
               <Trophy className="h-8 w-8 text-text-muted opacity-60" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-text-primary">
-                No trophies or achievements synced yet
+                {activePlatform
+                  ? `No games found for ${PLATFORM_LABELS[activePlatform]}`
+                  : "No trophies or achievements synced yet"}
               </h2>
               <p className="max-w-md text-xs text-text-muted">
-                Sync your PlayStation, Xbox, or Steam library from Settings to track your unlocks and rarity here. Nintendo Switch is excluded because it has no achievement system.
+                {activePlatform
+                  ? `Sync your ${PLATFORM_LABELS[activePlatform]} library from Settings or select the ${PLATFORM_LABELS[activePlatform]} card again to view all platforms.`
+                  : "Sync your PlayStation, Xbox, or Steam library from Settings to track your unlocks and rarity here. Nintendo Switch is excluded because it has no achievement system."}
               </p>
             </div>
           ) : (
-            <section
-              aria-label="Games with trophies and achievements"
-              className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
-            >
-              {data.games.map((card) => (
-                <AchievementGameCard
-                  key={`${card.platform}-${card.game_id}`}
-                  card={card}
-                  onOpen={handleOpenGame}
-                />
-              ))}
-            </section>
+            <div className="space-y-4">
+              <section
+                aria-label="Games with trophies and achievements"
+                aria-busy={loading}
+                className={cn(
+                  "grid grid-cols-1 gap-4 transition-opacity md:grid-cols-2 xl:grid-cols-3",
+                  loading && "opacity-60",
+                )}
+              >
+                {data.games.map((card) => (
+                  <AchievementGameCard
+                    key={`${card.platform}-${card.game_id}`}
+                    card={card}
+                    onOpen={handleOpenGame}
+                  />
+                ))}
+              </section>
+
+              {data.games.length < data.total_games && (
+                <div className="flex flex-col items-center gap-2 pt-2">
+                  <p className="text-xs text-text-muted tabular-nums">
+                    Showing {data.games.length} of {data.total_games}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={loadingMore || loading}
+                    onClick={() => void handleLoadMore()}
+                    className="inline-flex items-center gap-2 rounded-lg border border-bg-border bg-bg-elevated px-5 py-2 text-xs font-semibold text-text-primary transition-colors hover:border-purple-500/50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {loadingMore ? "Loading..." : "Load more"}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </>
       )}
