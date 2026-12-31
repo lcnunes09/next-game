@@ -2444,7 +2444,7 @@ describe("GameDetailModal", () => {
 
       await waitFor(() =>
         expect(getRecentMerges).toHaveBeenCalledWith({
-          winner_game_id: 1,
+          winnerGameId: 1,
           includeUndone: false,
           limit: 5,
         })
@@ -2467,7 +2467,9 @@ describe("GameDetailModal", () => {
 
       expect(await screen.findByText("Duplicate Copy")).toBeInTheDocument()
       expect(screen.getByText(/Merged with/i)).toHaveTextContent(/Merged with Duplicate Copy/i)
-      expect(screen.getByRole("button", { name: /undo merge/i })).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: "Undo merge with Duplicate Copy" })
+      ).toBeInTheDocument()
       expect(screen.queryByText(/Split \/ Unlink/i)).not.toBeInTheDocument()
     })
 
@@ -2590,7 +2592,7 @@ describe("GameDetailModal", () => {
 
       await waitFor(() =>
         expect(getRecentMerges).toHaveBeenCalledWith({
-          winner_game_id: 2,
+          winnerGameId: 2,
           includeUndone: false,
           limit: 5,
         })

@@ -17,25 +17,45 @@ vi.mock("next/dynamic", () => ({
     return function MockModal({
       open,
       onMerge,
+      onUpdate,
       userGame,
     }: {
       open: boolean
       onMerge?: (survivor: LibraryMergeResponse, loserName?: string) => void
+      onUpdate?: (updated: UserGame) => void
       userGame: UserGame | null
     }) {
-      if (!open || !userGame || !onMerge) return null
+      if (!open || !userGame) return null
       return (
-        <button
-          type="button"
-          onClick={() =>
-            onMerge(
-              { ...userGame, merge_id: 42 },
-              "Duplicate Entry",
-            )
-          }
-        >
-          Trigger merge
-        </button>
+        <div>
+          <span data-testid="modal-playtime">{userGame.playtime_minutes}</span>
+          {onMerge && (
+            <button
+              type="button"
+              onClick={() =>
+                onMerge(
+                  { ...userGame, merge_id: 42 },
+                  "Duplicate Entry",
+                )
+              }
+            >
+              Trigger merge
+            </button>
+          )}
+          {onUpdate && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  ...userGame,
+                  playtime_minutes: 60,
+                })
+              }
+            >
+              Trigger undo update
+            </button>
+          )}
+        </div>
       )
     }
   },
@@ -179,5 +199,22 @@ describe("LibraryPage post-merge feedback", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^undo$/i })).not.toBeInTheDocument()
     expect(getLibrary).toHaveBeenCalledTimes(2)
+  })
+
+  it("updates the open modal's userGame prop when onUpdate fires for the selected game", async () => {
+    render(<LibraryPage />)
+    const user = userEvent.setup()
+
+    await waitFor(() => {
+      expect(screen.getByText("Surviving Game")).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText("Surviving Game"))
+    expect(await screen.findByTestId("modal-playtime")).toHaveTextContent("120")
+
+    await user.click(screen.getByRole("button", { name: "Trigger undo update" }))
+    await waitFor(() => {
+      expect(screen.getByTestId("modal-playtime")).toHaveTextContent("60")
+    })
   })
 })

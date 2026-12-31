@@ -499,6 +499,7 @@ export default function LibraryPage() {
         ? prev.filter((g) => g.id !== updated.id)
         : prev.map((g) => (g.id === updated.id ? updated : g))
     )
+    setSelectedGame((prev) => (prev && prev.id === updated.id ? updated : prev))
     // A status/rating/favorite edit can shift the status-breakdown counts
     // (and anything else derived from them) in the stats header — it was
     // left showing whatever was fetched at page load until the next full
