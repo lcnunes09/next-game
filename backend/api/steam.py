@@ -433,9 +433,12 @@ async def fetch_live_achievement_names(
     return cached[1] if cached is not None else frozenset(percentages.keys())
 
 
+_UNSET = object()
+
+
 async def _only_earnable(
     achievements: list, appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane,
-    stats: Optional[SteamCallStats] = None,
+    stats: Optional[SteamCallStats] = None, live_names: object = _UNSET,
 ) -> list:
     """Drop locked achievements Steam does not list as live (see
     services/achievement_totals.py). Anything unclear leaves the list as is."""
@@ -444,9 +447,12 @@ async def _only_earnable(
     has_locked = any(isinstance(a, dict) and not _achievement_is_unlocked(a) for a in achievements)
     if not has_locked:
         return achievements
-    live = await fetch_live_achievement_names(
-        appid, client, lane=lane, stats=stats, raise_on_block=stats is not None
-    )
+    if live_names is _UNSET:
+        live = await fetch_live_achievement_names(
+            appid, client, lane=lane, stats=stats, raise_on_block=stats is not None
+        )
+    else:
+        live = live_names  # type: ignore[assignment]
     kept, _ = earnable_subset(achievements, live)
     return kept
 
@@ -520,8 +526,15 @@ async def fetch_achievement_detail(steam_id: str, appid: int, *, lane: Lane = La
     achievements = await _fetch_player_achievements_raw(steam_id, appid, lane=lane)
     if achievements is None:
         return None
-    achievements = await _only_earnable(achievements, appid, lane=lane)
-    percentages = await fetch_global_achievement_percentages(appid, lane=lane) or {}
+    raw_percentages = await fetch_global_achievement_percentages(appid, lane=lane)
+    cached_names = _live_names_cache.get(appid)
+    live_names = (
+        cached_names[1]
+        if cached_names is not None and raw_percentages is not None
+        else (frozenset(raw_percentages.keys()) if raw_percentages is not None else None)
+    )
+    achievements = await _only_earnable(achievements, appid, lane=lane, live_names=live_names)
+    percentages = raw_percentages or {}
     schema = await fetch_achievement_schema(appid, lane=lane) or {}
 
     entries = []

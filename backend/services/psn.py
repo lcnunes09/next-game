@@ -223,6 +223,8 @@ _PSN_PLATFORM_TYPE_VALUES = {
 def _parse_rarity_pct(raw) -> Optional[float]:
     if raw is None or isinstance(raw, bool):
         return None
+    if isinstance(raw, str):
+        raw = raw.strip().rstrip("%").strip()
     try:
         return round(float(raw), 2)
     except (TypeError, ValueError):

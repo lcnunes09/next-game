@@ -767,6 +767,27 @@ class TestFetchAchievementDetail:
         assert by_key["ACH_COMMON"]["is_rare"] is False
 
     @respx.mock
+    async def test_requests_global_percentages_only_once_on_error_with_locked_achievements(self):
+        ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        schema_url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(ach_url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [
+                {"apiname": "ACH_1", "achieved": 1, "unlocktime": 1700000000},
+                {"apiname": "ACH_2", "achieved": 0, "unlocktime": 0},
+            ]}
+        }))
+        live_route = respx.get(LIVE_URL).mock(return_value=httpx.Response(500))
+        respx.get(schema_url).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [
+                {"name": "ACH_1", "displayName": "First"},
+                {"name": "ACH_2", "displayName": "Second"},
+            ]}}
+        }))
+        entries = await fetch_achievement_detail(STEAM_ID, 570)
+        assert live_route.call_count == 1
+        assert len(entries) == 2
+
+    @respx.mock
     async def test_returns_none_when_player_achievements_unavailable(self):
         ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
         respx.get(ach_url).mock(return_value=httpx.Response(500))

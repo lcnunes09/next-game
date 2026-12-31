@@ -889,3 +889,8 @@ class TestTrophyMetadataCapture:
             "default": "Base Game",
             "001": "Shadow Expansion",
         }
+
+    def test_parse_rarity_pct_handles_percent_suffix_none_and_invalid(self):
+        assert psn._parse_rarity_pct("12.3%") == 12.3
+        assert psn._parse_rarity_pct(None) is None
+        assert psn._parse_rarity_pct("invalid") is None
