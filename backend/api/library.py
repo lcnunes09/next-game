@@ -24,6 +24,7 @@ from schemas import (
     UserGameRead,
     UserGameUpdate,
     VALID_STATUSES,
+    VALID_TROPHY_HUNT_GOALS,
 )
 from services import activity, library_rollup
 from services.library_rollup import compute_auto_status
@@ -177,6 +178,23 @@ def update_user_game(
 
     if update.is_favorite is not None:
         ug.is_favorite = update.is_favorite
+
+    # Trophy Hunt is orthogonal to lifecycle status: never alter status,
+    # status_locked, or auto-pause when updating it.
+    if update.trophy_hunting is False:
+        ug.trophy_hunting = False
+        ug.trophy_hunt_goal = None
+    elif update.trophy_hunting is True:
+        ug.trophy_hunting = True
+        if "trophy_hunt_goal" in update.model_fields_set and update.trophy_hunt_goal is not None:
+            ug.trophy_hunt_goal = update.trophy_hunt_goal
+        elif ug.trophy_hunt_goal not in VALID_TROPHY_HUNT_GOALS:
+            ug.trophy_hunt_goal = "full"
+    elif "trophy_hunt_goal" in update.model_fields_set:
+        if ug.trophy_hunting:
+            ug.trophy_hunt_goal = update.trophy_hunt_goal or "full"
+        else:
+            ug.trophy_hunt_goal = None
 
     db.commit()
     db.refresh(ug)

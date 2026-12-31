@@ -26,6 +26,7 @@ from schemas import (
     AchievementSetGroup,
     AchievementsHubResponse,
     AchievementSummaries,
+    ActiveTrophyHunt,
     GameAchievementPlatformDetail,
     GameAchievementsDetailResponse,
     PlayStationAchievementSummary,
@@ -165,6 +166,7 @@ def get_achievements_hub(
     st_summary = SteamAchievementSummary()
 
     all_cards: list[AchievementGameCard] = []
+    active_hunts: list[ActiveTrophyHunt] = []
     highlight_candidates: list[tuple[UserGameAchievement, Game, HubPlatform]] = []
 
     for src, ug, game, canon in eligible:
@@ -305,6 +307,36 @@ def get_achievements_hub(
         )
         all_cards.append(card)
 
+        if ug.trophy_hunting and (platform is None or canon == platform):
+            goal = "base" if ug.trophy_hunt_goal == "base" else "full"
+            if goal == "base" and base_total > 0:
+                hunt_remaining = max(base_total - base_unlocked, 0)
+                hunt_pct = round((base_unlocked / base_total) * 100.0, 1)
+            else:
+                hunt_remaining = max(ach_total - ach_unlocked, 0)
+                hunt_pct = completion_pct
+            active_hunts.append(
+                ActiveTrophyHunt(
+                    game_id=game.id,
+                    user_game_id=ug.id,
+                    name=game.name,
+                    steam_appid=game.steam_appid,
+                    header_image=game.header_image,
+                    igdb_cover_url=game.igdb_cover_url,
+                    platform=canon,
+                    console_platform=src.platform if canon == "playstation" else None,
+                    trophy_hunt_goal=goal,
+                    achievements_unlocked=ach_unlocked,
+                    achievements_total=ach_total,
+                    remaining_count=hunt_remaining,
+                    completion_pct=hunt_pct,
+                    base_unlocked=base_unlocked,
+                    base_total=base_total,
+                    dlc_unlocked=dlc_unlocked,
+                    dlc_total=dlc_total,
+                )
+            )
+
     xb_summary.milestone_target = _next_gamerscore_milestone(xb_summary.total_gamerscore)
 
     filtered_cards = (
@@ -341,6 +373,10 @@ def get_achievements_hub(
         )
         rarest_hl = _build_highlight(rarest_ach, rarest_game, rarest_plat)
 
+    active_hunts.sort(
+        key=lambda h: (-h.completion_pct, h.remaining_count, h.name.lower())
+    )
+
     return AchievementsHubResponse(
         active_platform=platform,
         summaries=AchievementSummaries(
@@ -352,6 +388,7 @@ def get_achievements_hub(
             latest=latest_hl,
             rarest=rarest_hl,
         ),
+        active_hunts=active_hunts,
         games=page_cards,
         total_games=total_games,
         page=page,
