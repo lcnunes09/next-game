@@ -165,6 +165,30 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 
   const activeGameIdRef = useRef<number | null>(game?.id ?? null)
 
+  function refreshMergeAndRefData(
+    targetGameId: number,
+    options?: { isCancelled?: () => boolean; clearOnError?: boolean }
+  ) {
+    const isStale = () =>
+      Boolean(options?.isCancelled?.()) || activeGameIdRef.current !== targetGameId
+    getGamePlatformRefs(targetGameId)
+      .then((refs) => {
+        if (!isStale()) setPlatformRefs(refs ?? [])
+      })
+      .catch(() => {
+        if (options?.clearOnError && !isStale()) setPlatformRefs([])
+      })
+    getRecentMerges({ winnerGameId: targetGameId, includeUndone: false, limit: 5 })
+      .then((rows) => {
+        if (!isStale()) {
+          setRecentMerges(Array.isArray(rows) ? rows : [])
+        }
+      })
+      .catch(() => {
+        if (options?.clearOnError && !isStale()) setRecentMerges([])
+      })
+  }
+
   useEffect(() => {
     activeGameIdRef.current = open ? (game?.id ?? null) : null
     setPlatformRefs([])
@@ -174,23 +198,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       return
     }
     let cancelled = false
-    const gameId = game.id
-    getGamePlatformRefs(gameId)
-      .then((refs) => {
-        if (!cancelled && activeGameIdRef.current === gameId) setPlatformRefs(refs ?? [])
-      })
-      .catch(() => {
-        if (!cancelled && activeGameIdRef.current === gameId) setPlatformRefs([])
-      })
-    getRecentMerges({ winner_game_id: gameId, includeUndone: false, limit: 5 })
-      .then((rows) => {
-        if (!cancelled && activeGameIdRef.current === gameId) {
-          setRecentMerges(Array.isArray(rows) ? rows : [])
-        }
-      })
-      .catch(() => {
-        if (!cancelled && activeGameIdRef.current === gameId) setRecentMerges([])
-      })
+    refreshMergeAndRefData(game.id, { isCancelled: () => cancelled, clearOnError: true })
     return () => {
       cancelled = true
     }
@@ -710,20 +718,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     setUndoingMergeId(merge.id)
     try {
       const res = await undoLibraryMerge(merge.id)
-      if (activeGameIdRef.current === targetGameId) {
-        getGamePlatformRefs(targetGameId)
-          .then((refs) => {
-            if (activeGameIdRef.current === targetGameId) setPlatformRefs(refs ?? [])
-          })
-          .catch(() => {})
-        getRecentMerges({ winner_game_id: targetGameId, includeUndone: false, limit: 5 })
-          .then((rows) => {
-            if (activeGameIdRef.current === targetGameId) {
-              setRecentMerges(Array.isArray(rows) ? rows : [])
-            }
-          })
-          .catch(() => {})
-      }
+      refreshMergeAndRefData(targetGameId)
       onUpdate?.(res.winner)
       onLibraryChanged?.()
       toast.success(`Undid merge: restored "${res.restored.game.name}" and "${res.winner.game.name}"`)
@@ -1181,6 +1176,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                             type="button"
                             onClick={() => void handleUndoMerge(merge)}
                             disabled={undoingMergeId === merge.id}
+                            aria-label={`Undo merge with ${merge.loser_name}`}
                             className="inline-flex items-center gap-1 rounded border border-purple-500/40 bg-purple-500/10 px-2 py-0.5 text-2xs font-medium text-purple-300 hover:bg-purple-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {undoingMergeId === merge.id ? (
@@ -1528,19 +1524,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         currentGame={userGame}
         libraryGames={libraryGames}
         onMerged={(survivor, loserName) => {
-          const targetGameId = survivor.game.id
-          getGamePlatformRefs(targetGameId)
-            .then((refs) => {
-              if (activeGameIdRef.current === targetGameId) setPlatformRefs(refs ?? [])
-            })
-            .catch(() => {})
-          getRecentMerges({ winner_game_id: targetGameId, includeUndone: false, limit: 5 })
-            .then((rows) => {
-              if (activeGameIdRef.current === targetGameId) {
-                setRecentMerges(Array.isArray(rows) ? rows : [])
-              }
-            })
-            .catch(() => {})
+          refreshMergeAndRefData(survivor.game.id)
           onMerge(survivor, loserName)
         }}
       />
