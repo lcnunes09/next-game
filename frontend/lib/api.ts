@@ -1,4 +1,4 @@
-import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead } from "@/types"
+import type { UserGame, GamePlatformRef, UnlinkPlatformRefResponse, LibraryMergeResponse, MergeHistoryEntry, UndoMergeResponse, Recommendation, LibraryStats, RecommendationQualityStats, DiscoverItem, RecommendationFeedback, ContinuePlayingItem, Game, IgdbSearchResult, FeedbackStats, TasteProfileRead, RatingsSummary, RatedReviewedGameEntry, PatternsRead, MoodSearchResult, ChatGameRef, WrapUpPlatform, WrapUpRead, HubPlatform, AchievementsHubResponse } from "@/types"
 export type { FeedbackStats } from "@/types"
 
 const PROXY_BASE = "/api/proxy"
@@ -1139,3 +1139,18 @@ export const getNotebookExportStatus = (): Promise<NotebookExportStatus> =>
 
 export const downloadNotebookExport = (): Promise<NotebookExportPayload> =>
   apiFetch(`/api/export/notebook/download`)
+
+// ── Trophies & Achievements Hub (see specs/achievements-hub.md Phase 2) ──────
+
+export function getAchievementsHub(opts: {
+  platform?: HubPlatform | null
+  page?: number
+  pageSize?: number
+} = {}): Promise<AchievementsHubResponse> {
+  const params = new URLSearchParams()
+  if (opts.platform) params.set("platform", opts.platform)
+  if (opts.page) params.set("page", String(opts.page))
+  if (opts.pageSize) params.set("page_size", String(opts.pageSize))
+  const qs = params.toString()
+  return apiFetch<AchievementsHubResponse>(`/api/achievements/hub${qs ? `?${qs}` : ""}`)
+}

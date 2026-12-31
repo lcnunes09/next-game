@@ -42,10 +42,10 @@ describe("NavBar", () => {
   it("renders every destination as a link in a named, labelled nav", () => {
     renderNavBar()
     const nav = screen.getByRole("navigation", { name: "Primary" })
-    for (const name of ["Library", "Catalog", "Wishlist", "For You", "Insights", "Stats", "AI Chat"]) {
+    for (const name of ["Library", "Catalog", "Wishlist", "For You", "Insights", "Stats", "Achievements", "AI Chat"]) {
       expect(screen.getByRole("link", { name })).toBeInTheDocument()
     }
-    expect(nav.querySelectorAll("a").length).toBe(7)
+    expect(nav.querySelectorAll("a").length).toBe(8)
   })
 
   it("marks the current route with aria-current", () => {

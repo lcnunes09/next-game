@@ -1,7 +1,7 @@
-import { Library, Database, Heart, Sparkles, Lightbulb, BarChart3, MessageSquare } from "lucide-react"
+import { Library, Database, Heart, Sparkles, Lightbulb, BarChart3, Trophy, MessageSquare } from "lucide-react"
 
 /** Every authenticated destination, in nav order. The desktop header shows
- *  all seven; `BottomNav` shows four plus a "More" panel for the rest. */
+ *  all eight; `BottomNav` shows four plus a "More" panel for the rest. */
 export const NAV_ITEMS = [
   { href: "/library", label: "Library", icon: Library },
   { href: "/catalog", label: "Catalog", icon: Database },
@@ -9,6 +9,7 @@ export const NAV_ITEMS = [
   { href: "/recommendations", label: "For You", icon: Sparkles },
   { href: "/insights", label: "Insights", icon: Lightbulb },
   { href: "/stats", label: "Stats", icon: BarChart3 },
+  { href: "/achievements", label: "Achievements", icon: Trophy },
   { href: "/chat", label: "AI Chat", icon: MessageSquare },
 ] as const
 

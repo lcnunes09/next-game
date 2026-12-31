@@ -752,3 +752,105 @@ export interface WrapUpRead {
   has_activity: boolean
   cards: WrapUpCard[]
 }
+
+// ── Trophies & Achievements Hub (specs/achievements-hub.md Phase 2) ──────────
+
+export type HubPlatform = "playstation" | "xbox" | "steam"
+
+export interface PlayStationAchievementSummary {
+  trophy_level: number | null
+  platinum: number
+  gold: number
+  silver: number
+  bronze: number
+  total_trophies: number
+  dlc_sets_done: number
+  game_count: number
+}
+
+export interface XboxAchievementSummary {
+  total_gamerscore: number
+  milestone_target: number
+  total_achievements: number
+  mythic_count: number
+  game_count: number
+}
+
+export interface SteamAchievementSummary {
+  base_100_count: number
+  dlc_sets_done: number
+  sets_total: number
+  rare_count: number
+  total_achievements: number
+  game_count: number
+}
+
+export interface AchievementSummaries {
+  playstation: PlayStationAchievementSummary
+  xbox: XboxAchievementSummary
+  steam: SteamAchievementSummary
+}
+
+export interface AchievementHighlight {
+  achievement_id: number
+  game_id: number
+  game_name: string
+  platform: HubPlatform
+  name: string
+  description: string | null
+  rarity_pct: number | null
+  points: number | null
+  trophy_type: string | null
+  unlocked_at: string | null
+  icon_url: string | null
+  header_image: string | null
+  igdb_cover_url: string | null
+}
+
+export interface AchievementHighlights {
+  latest: AchievementHighlight | null
+  rarest: AchievementHighlight | null
+}
+
+export interface AchievementGameCardData {
+  game_id: number
+  user_game_id: number
+  name: string
+  steam_appid: number | null
+  header_image: string | null
+  igdb_cover_url: string | null
+  igdb_artwork_url: string | null
+  igdb_artwork_width: number | null
+  igdb_artwork_height: number | null
+  platform: HubPlatform
+  console_platform: string | null
+  achievements_unlocked: number
+  achievements_total: number
+  completion_pct: number
+  base_unlocked: number
+  base_total: number
+  dlc_unlocked: number
+  dlc_total: number
+  dlc_sets_count: number
+  points_earned: number | null
+  points_total: number | null
+  mythic_unlocked: boolean
+  platinum: number
+  gold: number
+  silver: number
+  bronze: number
+  rare_count: number
+  base_100: boolean
+  dlc_sets_done: number
+  latest_unlocked_at: string | null
+}
+
+export interface AchievementsHubResponse {
+  active_platform: HubPlatform | null
+  summaries: AchievementSummaries
+  highlights: AchievementHighlights
+  games: AchievementGameCardData[]
+  total_games: number
+  page: number
+  page_size: number
+}
