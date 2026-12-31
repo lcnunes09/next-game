@@ -811,3 +811,86 @@ class TestFetchFailureReasons:
     def test_none_of_the_new_messages_count_as_a_failed_sign_in(self):
         for name in ("PSN_THROTTLED", "PSN_BUDGET_STOPPED", "PSN_BUDGET_UNAVAILABLE", "PSN_UNAVAILABLE"):
             assert getattr(sync_messages, name) not in sync_messages.LEGACY_SIGN_IN_MESSAGES, name
+
+
+class TestTrophyMetadataCapture:
+    def test_apply_trophies_preserves_tier_counts(self):
+        title = psn.PSNTitle(title_id="PPSA1", name="Test")
+        trophy_title = SimpleNamespace(
+            title_platform=[],
+            earned_trophies={"bronze": 10, "silver": 5, "gold": 2, "platinum": 1},
+            defined_trophies={"bronze": 20, "silver": 10, "gold": 5, "platinum": 1},
+            np_communication_id="NPWR1",
+        )
+        psn._apply_trophies(title, trophy_title)
+        assert title.earned_tiers == {"bronze": 10, "silver": 5, "gold": 2, "platinum": 1}
+        assert title.defined_tiers == {"bronze": 20, "silver": 10, "gold": 5, "platinum": 1}
+
+    def test_fetch_trophy_detail_captures_rarity_points_set_and_icon(self, monkeypatch):
+        trophies = [
+            SimpleNamespace(
+                trophy_id=1,
+                trophy_name="Plat",
+                trophy_detail="All trophies",
+                earned=True,
+                earned_date_time=datetime(2026, 4, 1, tzinfo=timezone.utc),
+                trophy_group_id="default",
+                trophy_type=SimpleNamespace(value="platinum"),
+                trophy_earned_rate="2.5",
+                trophy_rare=SimpleNamespace(value=0),
+                trophy_icon_url="https://psn.example/plat.png",
+            ),
+            SimpleNamespace(
+                trophy_id=2,
+                trophy_name="DLC Bronze",
+                trophy_detail="Beat DLC",
+                earned=False,
+                earned_date_time=None,
+                trophy_group_id="001",
+                trophy_type=SimpleNamespace(value="bronze"),
+                trophy_earned_rate="45.0",
+                trophy_rare=SimpleNamespace(value=3),
+                trophy_icon_url="https://psn.example/dlc.png",
+            ),
+        ]
+        client = _FakeClient(trophies=trophies)
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        entries = psn.fetch_trophy_detail("npsso", "NPWR00001_00", "ps5")
+        by_key = {e["external_key"]: e for e in entries}
+
+        assert by_key["1"]["rarity_pct"] == 2.5
+        assert by_key["1"]["is_rare"] is True
+        assert by_key["1"]["points"] == 300
+        assert by_key["1"]["set_id"] == "default"
+        assert by_key["1"]["is_base_game"] is True
+        assert by_key["1"]["icon_url"] == "https://psn.example/plat.png"
+
+        assert by_key["2"]["rarity_pct"] == 45.0
+        assert by_key["2"]["is_rare"] is False
+        assert by_key["2"]["points"] == 15
+        assert by_key["2"]["set_id"] == "001"
+        assert by_key["2"]["is_base_game"] is False
+
+    def test_fetch_trophy_level_and_groups_summary(self, monkeypatch):
+        class _MetaClient(_FakeClient):
+            def trophy_summary(self):
+                return SimpleNamespace(trophy_level=312)
+
+            def trophy_groups_summary(self, np_comm_id, platform_type):
+                return SimpleNamespace(trophy_groups=[
+                    SimpleNamespace(trophy_group_id="default", trophy_group_name="Base Game"),
+                    SimpleNamespace(trophy_group_id="001", trophy_group_name="Shadow Expansion"),
+                ])
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_MetaClient()))
+        assert psn.fetch_trophy_level("npsso") == 312
+        assert psn.fetch_trophy_groups_summary("npsso", "NPWR1", "ps5") == {
+            "default": "Base Game",
+            "001": "Shadow Expansion",
+        }
+
+    def test_parse_rarity_pct_handles_percent_suffix_none_and_invalid(self):
+        assert psn._parse_rarity_pct("12.3%") == 12.3
+        assert psn._parse_rarity_pct(None) is None
+        assert psn._parse_rarity_pct("invalid") is None

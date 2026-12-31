@@ -182,3 +182,53 @@ def test_missing_optional_sections_do_not_raise():
     assert title.last_played is None
     assert title.genres == []
     assert title.release_year is None
+
+
+def test_parse_achievement_entries_extracts_rarity_points_and_icon():
+    payload = {
+        "achievements": [
+            {
+                "id": "101",
+                "name": "Rare Hero",
+                "description": "Defeat the secret boss",
+                "progressState": "Achieved",
+                "progression": {"timeUnlocked": "2026-05-01T12:00:00Z"},
+                "rarity": {"currentCategory": "Rare", "currentPercentage": 4.5},
+                "rewards": [{"type": "Gamerscore", "value": "50"}],
+                "mediaAssets": [
+                    {"type": "Banner", "url": "https://img.example/banner.png"},
+                    {"type": "Icon", "url": "https://img.example/icon.png"},
+                ],
+            },
+            {
+                "id": "102",
+                "name": "Common Start",
+                "progressState": "NotStarted",
+                "rarity": {"currentCategory": "Common", "currentPercentage": 78.2},
+                "rewards": [{"type": "Gamerscore", "value": "10"}],
+            },
+            {
+                "id": "103",
+                "name": "Malformed Rarity",
+                "progressState": "NotStarted",
+                "rarity": {"currentPercentage": "not-a-number"},
+            },
+        ]
+    }
+    entries = xbox.parse_achievement_entries(payload)
+    by_key = {e["external_key"]: e for e in entries}
+
+    assert by_key["101"]["rarity_pct"] == 4.5
+    assert by_key["101"]["is_rare"] is True
+    assert by_key["101"]["points"] == 50
+    assert by_key["101"]["icon_url"] == "https://img.example/icon.png"
+
+    assert by_key["102"]["rarity_pct"] == 78.2
+    assert by_key["102"]["is_rare"] is False
+    assert by_key["102"]["points"] == 10
+    assert by_key["102"]["icon_url"] is None
+
+    assert by_key["103"]["rarity_pct"] is None
+    assert by_key["103"]["is_rare"] is None
+    assert by_key["103"]["points"] == 0
+

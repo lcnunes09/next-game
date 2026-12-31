@@ -36,8 +36,10 @@ DETAIL_STALENESS_DAYS = 14
 def upsert_achievements(db: Session, user_game_source: UserGameSource, entries: list[dict]) -> list[UserGameAchievement]:
     """
     entries: [{external_key, name, description, unlocked, unlocked_at,
-    trophy_group_id?}]. Upserts by (user_game_source_id, external_key) —
-    idempotent, calling again just refreshes.
+    trophy_group_id?, trophy_type?, rarity_pct?, points?, is_rare?,
+    is_base_game?, set_id?, set_name?, icon_url?}]. Upserts by
+    (user_game_source_id, external_key) — idempotent, calling again just
+    refreshes.
     """
     now = datetime.now(timezone.utc)
     existing = {
@@ -61,6 +63,13 @@ def upsert_achievements(db: Session, user_game_source: UserGameSource, entries: 
         row.unlocked_at = entry.get("unlocked_at")
         row.trophy_group_id = entry.get("trophy_group_id")
         row.trophy_type = entry.get("trophy_type")
+        row.rarity_pct = entry.get("rarity_pct")
+        row.points = entry.get("points")
+        row.is_rare = entry.get("is_rare")
+        row.is_base_game = entry.get("is_base_game")
+        row.set_id = entry.get("set_id")
+        row.set_name = entry.get("set_name")
+        row.icon_url = entry.get("icon_url")
         row.fetched_at = now
         result.append(row)
     db.flush()

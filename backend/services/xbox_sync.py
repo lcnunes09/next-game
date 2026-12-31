@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 import platforms
-from models import Game, GamePlatformRef, User, UserGame
+from models import Game, GamePlatformRef, User, UserGame, UserGameSource
 from services import achievement_detail, completion_capture, library_rollup
 from services.xbox import XboxTitle
 
@@ -73,6 +73,46 @@ def upsert_game(db: Session, title: XboxTitle) -> Game:
     return game
 
 
+def _compute_mythic_extra(title: XboxTitle, existing_extra: dict | None) -> dict | None:
+    """Derive permanent Mythic unlock metadata from base-game completion.
+
+    Once unlocked, Mythic stays true even if later DLC adds achievements
+    and drops overall completion below 100%.
+    """
+    extra = dict(existing_extra) if isinstance(existing_extra, dict) else {}
+    if extra.get("mythic_unlocked") is True:
+        return extra
+
+    entries = title.achievement_entries or []
+    base_entries = [e for e in entries if e.get("is_base_game") is True]
+    candidates = base_entries if base_entries else entries
+
+    unlocked_now = False
+    unlocked_at_iso = None
+    if candidates and all(bool(e.get("unlocked")) for e in candidates):
+        unlocked_now = True
+        timestamps = [
+            e["unlocked_at"]
+            for e in candidates
+            if isinstance(e.get("unlocked_at"), datetime)
+        ]
+        if timestamps:
+            unlocked_at_iso = max(timestamps).isoformat()
+    elif (
+        not candidates
+        and title.achievements_total
+        and title.achievements_unlocked == title.achievements_total
+    ):
+        unlocked_now = True
+
+    if unlocked_now:
+        extra["mythic_unlocked"] = True
+        extra["mythic_unlocked_at"] = unlocked_at_iso
+        return extra
+
+    return extra or None
+
+
 def upsert_title(db: Session, user: User, title: XboxTitle) -> UserGame:
     """Record one Xbox title as evidence behind a library entry."""
     game = upsert_game(db, title)
@@ -86,6 +126,18 @@ def upsert_title(db: Session, user: User, title: XboxTitle) -> UserGame:
         user_game = UserGame(user_id=user.id, game_id=game.id)
         db.add(user_game)
         db.flush()
+
+    existing_source = (
+        db.query(UserGameSource)
+        .filter(
+            UserGameSource.user_game_id == user_game.id,
+            UserGameSource.platform == platforms.XBOX,
+        )
+        .first()
+    )
+    platform_extra = _compute_mythic_extra(
+        title, existing_source.platform_extra if existing_source is not None else None
+    )
 
     source = library_rollup.upsert_source(
         db,
@@ -101,6 +153,7 @@ def upsert_title(db: Session, user: User, title: XboxTitle) -> UserGame:
         completion_pct=title.completion_pct,
         points_earned=title.gamerscore,
         points_total=title.gamerscore_total,
+        platform_extra=platform_extra,
     )
     # Xbox's achievements call already returns full per-achievement detail
     # for free alongside the counts (see services/xbox.py's _decorate) —

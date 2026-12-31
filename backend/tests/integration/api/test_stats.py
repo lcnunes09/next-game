@@ -289,7 +289,7 @@ async def test_stats_writes_cache_after_compute(client: AsyncClient, db):
     assert response.status_code == 200
     mock_rc.setex.assert_called_once()
     args, _kw = mock_rc.setex.call_args
-    assert args[0] == f"stats:v7:{user.id}"
+    assert args[0] == f"stats:v8:{user.id}"
     assert args[1] == 300
 
 
@@ -376,4 +376,50 @@ def test_invalidate_clears_the_patterns_key_alongside_stats():
     with patch("api.stats._get_redis", return_value=mock_rc):
         _invalidate(7)
     deleted = {call.args[0] for call in mock_rc.delete.call_args_list}
-    assert deleted == {"stats:v7:7", "patterns:v3:7"}
+    assert deleted == {"stats:v8:7", "patterns:v3:7"}
+
+
+async def test_avg_rarity_score_uses_real_unlocked_achievement_rarity(client: AsyncClient, db):
+    """avg_rarity_score averages real UserGameAchievement.rarity_pct for unlocked
+    rows in non-hidden games, never plain completion %."""
+    import platforms
+    from models import UserGameAchievement
+    from tests.conftest import make_user_game_source
+
+    user = make_user(db)
+    shown_game = make_game(db, steam_appid=201, name="Shown")
+    hidden_game = make_game(db, steam_appid=202, name="Hidden")
+    ug_shown = make_user_game(db, user, shown_game, playtime_minutes=60, status="playing")
+    ug_shown.achievement_count = 4
+    ug_shown.achievement_unlocked = 2
+    ug_shown.achievement_score = 99.0  # must be ignored
+    ug_hidden = make_user_game(db, user, hidden_game, playtime_minutes=60, hidden=True)
+
+    src_shown = make_user_game_source(db, ug_shown, platforms.STEAM, platform_game_id="201")
+    src_hidden = make_user_game_source(db, ug_hidden, platforms.STEAM, platform_game_id="202")
+    db.add_all([
+        UserGameAchievement(user_game_source_id=src_shown.id, external_key="A1", unlocked=True, rarity_pct=10.0),
+        UserGameAchievement(user_game_source_id=src_shown.id, external_key="A2", unlocked=True, rarity_pct=20.0),
+        UserGameAchievement(user_game_source_id=src_shown.id, external_key="A3", unlocked=False, rarity_pct=1.0),
+        UserGameAchievement(user_game_source_id=src_shown.id, external_key="A4", unlocked=True, rarity_pct=None),
+        UserGameAchievement(user_game_source_id=src_hidden.id, external_key="H1", unlocked=True, rarity_pct=90.0),
+    ])
+    db.commit()
+
+    response = await client.get("/api/stats")
+    assert response.status_code == 200
+    assert response.json()["avg_rarity_score"] == 15.0
+
+
+async def test_avg_rarity_score_defaults_to_zero_without_rarity_data(client: AsyncClient, db):
+    user = make_user(db)
+    game = make_game(db, steam_appid=301, name="No Rarity")
+    ug = make_user_game(db, user, game, playtime_minutes=120, status="played")
+    ug.achievement_count = 10
+    ug.achievement_unlocked = 10
+    ug.achievement_score = 100.0
+    db.commit()
+
+    response = await client.get("/api/stats")
+    assert response.status_code == 200
+    assert response.json()["avg_rarity_score"] == 0.0

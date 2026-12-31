@@ -530,7 +530,11 @@ class TestSteamWebRateBudget:
         }))
         with patch("api.steam.acquire_async", new=AsyncMock()) as acquire:
             await fetch_achievement_detail(STEAM_ID, 570)
-        assert _buckets(acquire) == [("steam_web", Lane.INTERACTIVE), ("steam_web", Lane.INTERACTIVE)]
+        assert _buckets(acquire) == [
+            ("steam_web", Lane.INTERACTIVE),
+            ("steam_web", Lane.INTERACTIVE),
+            ("steam_web", Lane.INTERACTIVE),
+        ]
 
     @respx.mock
     async def test_owned_games_and_profile_acquire_steam_web(self):
@@ -655,8 +659,8 @@ class TestFetchAchievementSchema:
         }))
         schema = await fetch_achievement_schema(570)
         assert schema == {
-            "ACH_1": {"name": "First Steps", "description": "Take your first step.", "hidden": False},
-            "ACH_2": {"name": "Finish The Story", "description": "Complete the campaign.", "hidden": True},
+            "ACH_1": {"name": "First Steps", "description": "Take your first step.", "hidden": False, "icon_url": None},
+            "ACH_2": {"name": "Finish The Story", "description": "Complete the campaign.", "hidden": True, "icon_url": None},
         }
 
     @respx.mock
@@ -728,7 +732,60 @@ class TestFetchAchievementDetail:
         assert entries == [{
             "external_key": "ACH_1", "name": None, "description": None,
             "unlocked": True, "unlocked_at": None,
+            "rarity_pct": None, "is_rare": None, "icon_url": None,
         }]
+
+    @respx.mock
+    async def test_joins_cached_percentages_without_duplicate_request(self):
+        ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        schema_url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(ach_url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [
+                {"apiname": "ACH_RARE", "achieved": 1, "unlocktime": 1700000000},
+                {"apiname": "ACH_COMMON", "achieved": 0, "unlocktime": 0},
+            ]}
+        }))
+        live_route = respx.get(LIVE_URL).mock(return_value=httpx.Response(200, json={
+            "achievementpercentages": {"achievements": [
+                {"name": "ACH_RARE", "percent": 4.25},
+                {"name": "ACH_COMMON", "percent": 65.5},
+            ]}
+        }))
+        respx.get(schema_url).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [
+                {"name": "ACH_RARE", "displayName": "Rare One", "icon": "https://cdn.example/rare.jpg"},
+                {"name": "ACH_COMMON", "displayName": "Common One"},
+            ]}}
+        }))
+        entries = await fetch_achievement_detail(STEAM_ID, 570)
+        assert live_route.call_count == 1
+        by_key = {e["external_key"]: e for e in entries}
+        assert by_key["ACH_RARE"]["rarity_pct"] == 4.25
+        assert by_key["ACH_RARE"]["is_rare"] is True
+        assert by_key["ACH_RARE"]["icon_url"] == "https://cdn.example/rare.jpg"
+        assert by_key["ACH_COMMON"]["rarity_pct"] == 65.5
+        assert by_key["ACH_COMMON"]["is_rare"] is False
+
+    @respx.mock
+    async def test_requests_global_percentages_only_once_on_error_with_locked_achievements(self):
+        ach_url = f"{STEAM_API_BASE}/ISteamUserStats/GetPlayerAchievements/v0001/"
+        schema_url = f"{STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/"
+        respx.get(ach_url).mock(return_value=httpx.Response(200, json={
+            "playerstats": {"success": True, "achievements": [
+                {"apiname": "ACH_1", "achieved": 1, "unlocktime": 1700000000},
+                {"apiname": "ACH_2", "achieved": 0, "unlocktime": 0},
+            ]}
+        }))
+        live_route = respx.get(LIVE_URL).mock(return_value=httpx.Response(500))
+        respx.get(schema_url).mock(return_value=httpx.Response(200, json={
+            "game": {"availableGameStats": {"achievements": [
+                {"name": "ACH_1", "displayName": "First"},
+                {"name": "ACH_2", "displayName": "Second"},
+            ]}}
+        }))
+        entries = await fetch_achievement_detail(STEAM_ID, 570)
+        assert live_route.call_count == 1
+        assert len(entries) == 2
 
     @respx.mock
     async def test_returns_none_when_player_achievements_unavailable(self):
@@ -757,8 +814,10 @@ def _live_json(names):
 def _fresh_live_cache():
     from api import steam
     steam._live_names_cache.clear()
+    steam._live_percentages_cache.clear()
     yield
     steam._live_names_cache.clear()
+    steam._live_percentages_cache.clear()
 
 
 class TestEarnableTotals:

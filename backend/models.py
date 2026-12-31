@@ -968,6 +968,8 @@ class PlatformAccount(Base):
     # How the last sync ended: ok, partial, throttled, paused, sign_in_failed or error
     # (services/sync_state.OUTCOMES). Only sign_in_failed asks for a new sign-in.
     sync_outcome = Column(String(16), nullable=True)
+    # PSN account trophy level (populated during psn_sync when available).
+    trophy_level = Column(Integer, nullable=True)
 
     user = relationship("User", back_populates="platform_accounts")
 
@@ -1142,6 +1144,7 @@ class UserGameAchievement(Base):
     __table_args__ = (
         UniqueConstraint("user_game_source_id", "external_key", name="uq_user_game_achievement"),
         Index("ix_user_game_achievements_source_id", "user_game_source_id"),
+        Index("ix_user_game_achievements_unlocked_at", "unlocked_at"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -1162,6 +1165,14 @@ class UserGameAchievement(Base):
     # (services/completion_capture.py) read the Platinum trophy's own earned
     # date directly instead of approximating with the latest of everything.
     trophy_type = Column(String(20), nullable=True)
+    # Unified achievement metadata (specs/achievements-hub.md Phase 1).
+    rarity_pct = Column(Float, nullable=True)
+    points = Column(Integer, nullable=True)
+    is_rare = Column(Boolean, nullable=True)
+    is_base_game = Column(Boolean, nullable=True)
+    set_id = Column(String(64), nullable=True)
+    set_name = Column(String(200), nullable=True)
+    icon_url = Column(String(500), nullable=True)
     fetched_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user_game_source = relationship("UserGameSource", back_populates="achievements")

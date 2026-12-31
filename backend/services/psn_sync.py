@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 import platforms
-from models import Game, GamePlatformRef, User, UserGame, UserGameSource
+from models import Game, GamePlatformRef, PlatformAccount, User, UserGame, UserGameSource
 from services import completion_capture, library_rollup
 from services.psn import PSNTitle
 
@@ -110,6 +110,14 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
     # UserGameSource per console rather than collapsing to one row. Falls
     # back to the generic PLAYSTATION bucket when trophy data had nothing
     # console-specific — better than silently dropping the ownership record.
+    extra: dict = {}
+    if title.np_communication_id:
+        extra["np_communication_id"] = title.np_communication_id
+    if title.earned_tiers is not None:
+        extra["earned_tiers"] = dict(title.earned_tiers)
+    if title.defined_tiers is not None:
+        extra["defined_tiers"] = dict(title.defined_tiers)
+
     consoles = title.consoles or frozenset({platforms.PLAYSTATION})
     sources = []
     for console in consoles:
@@ -133,10 +141,7 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
             # services/achievement_detail.py) always needs the real
             # np_communication_id specifically, so it's kept here too,
             # independent of which id happened to win the field above.
-            platform_extra=(
-                {"np_communication_id": title.np_communication_id}
-                if title.np_communication_id else None
-            ),
+            platform_extra=extra or None,
         )
         sources.append(source)
 
@@ -162,7 +167,7 @@ def upsert_title(db: Session, user: User, title: PSNTitle) -> UserGame:
     return user_game
 
 
-def import_library(db: Session, user: User, titles: list[PSNTitle]) -> dict:
+def import_library(db: Session, user: User, titles: list[PSNTitle], *, trophy_level: int | None = None) -> dict:
     """
     Import a whole fetched library.
 
@@ -184,6 +189,18 @@ def import_library(db: Session, user: User, titles: list[PSNTitle]) -> dict:
         except Exception:  # noqa: BLE001
             failed += 1
             logger.warning("PSN: skipped %r — import failed", title.name, exc_info=True)
+
+    if trophy_level is not None:
+        account = (
+            db.query(PlatformAccount)
+            .filter(
+                PlatformAccount.user_id == user.id,
+                PlatformAccount.platform == platforms.PLAYSTATION,
+            )
+            .first()
+        )
+        if account is not None:
+            account.trophy_level = trophy_level
 
     db.commit()
     logger.info(

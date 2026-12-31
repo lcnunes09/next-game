@@ -395,14 +395,53 @@ def parse_achievements(payload: dict, title_name: str = "") -> dict[str, int]:
     }
 
 
+def _parse_xbox_rarity(raw_rarity: Any) -> tuple[Optional[float], Optional[bool]]:
+    if not isinstance(raw_rarity, dict):
+        return None, None
+    pct: Optional[float] = None
+    raw_pct = raw_rarity.get("currentPercentage")
+    if raw_pct is not None and not isinstance(raw_pct, bool):
+        try:
+            pct = round(float(raw_pct), 2)
+        except (TypeError, ValueError):
+            pct = None
+    category = raw_rarity.get("currentCategory")
+    is_rare: Optional[bool]
+    if isinstance(category, str) and category.strip():
+        is_rare = category.strip().lower() == "rare" or (pct is not None and pct < 10.0)
+    elif pct is not None:
+        is_rare = pct < 10.0
+    else:
+        is_rare = None
+    return pct, is_rare
+
+
+def _parse_xbox_icon_url(media_assets: Any) -> Optional[str]:
+    if not isinstance(media_assets, list):
+        return None
+    fallback: Optional[str] = None
+    for asset in media_assets:
+        if not isinstance(asset, dict):
+            continue
+        url = asset.get("url")
+        if not isinstance(url, str) or not url:
+            continue
+        if asset.get("type") == "Icon":
+            return url
+        if fallback is None:
+            fallback = url
+    return fallback
+
+
 def parse_achievement_entries(payload: dict) -> list[dict]:
     """
-    Per-achievement detail — name, description, unlock state — from the
-    same achievements response parse_achievements above only counts. The
-    raw JSON here is camelCase (this call reads response.json() directly,
-    not through xbox-webapi's typed/aliased model), confirmed against the
-    vendored xbox.webapi Achievement model's field set: name, description,
-    lockedDescription, progressState, progression.timeUnlocked.
+    Per-achievement detail — name, description, unlock state, rarity,
+    Gamerscore points, and icon URL — from the same achievements response
+    parse_achievements above only counts. The raw JSON here is camelCase
+    (this call reads response.json() directly, not through xbox-webapi's
+    typed/aliased model), confirmed against the vendored xbox.webapi
+    Achievement model's field set: name, description, lockedDescription,
+    progressState, progression.timeUnlocked, rarity, rewards, mediaAssets.
     """
     entries = []
     for a in payload.get("achievements") or []:
@@ -420,6 +459,7 @@ def parse_achievement_entries(payload: dict) -> list[dict]:
                 unlocked_at = datetime.fromisoformat(str(unlocked_at_raw).replace("Z", "+00:00"))
             except ValueError:
                 unlocked_at = None
+        rarity_pct, is_rare = _parse_xbox_rarity(a.get("rarity"))
         entries.append({
             "external_key": str(achievement_id),
             "name": a.get("name"),
@@ -430,6 +470,10 @@ def parse_achievement_entries(payload: dict) -> list[dict]:
             "description": a.get("description") or a.get("lockedDescription"),
             "unlocked": unlocked,
             "unlocked_at": unlocked_at,
+            "rarity_pct": rarity_pct,
+            "is_rare": is_rare,
+            "points": _gamerscore(a),
+            "icon_url": _parse_xbox_icon_url(a.get("mediaAssets")),
         })
     return entries
 

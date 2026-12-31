@@ -346,27 +346,25 @@ async def fetch_achievements(
     return summarize_achievements(achievements)
 
 
-#: Live achievement names per app id: {appid: (fetched_at, frozenset)}. The
-#: list changes only when a developer patches the game, so a day is plenty,
-#: and it spares a second Steam call per game on every sync.
+#: Live achievement names and global unlock percentages per app id. The list
+#: changes only when a developer patches the game, so a day is plenty, and it
+#: spares a second Steam call per game on every sync.
 _LIVE_NAMES_TTL_SECONDS = 24 * 3600
 _live_names_cache: dict[int, tuple[float, frozenset]] = {}
+_live_percentages_cache: dict[int, tuple[float, dict[str, float]]] = {}
 
 
-async def fetch_live_achievement_names(
+async def fetch_global_achievement_percentages(
     appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane = Lane.BACKGROUND,
     stats: Optional[SteamCallStats] = None, raise_on_block: bool = False,
-) -> frozenset | None:
-    """Names of the achievements Steam currently lists as live for a game
+) -> dict[str, float] | None:
+    """Global unlock percentages keyed by achievement apiname
     (GetGlobalAchievementPercentagesForApp, a public call that needs no key).
 
-    None when Steam did not give a usable list; callers then keep the player's
-    own list as it is. Failures are never cached. With `raise_on_block`, a stop
-    from the shared rules (a cap or a rest) is raised instead, so the caller can
-    tell "Steam gave no list" from "no call was made" and not save a total it
-    could not check.
+    Populates both the percentages cache and the live-names cache from the
+    single response so callers never make a duplicate request.
     """
-    cached = _live_names_cache.get(appid)
+    cached = _live_percentages_cache.get(appid)
     if cached is not None and time.monotonic() - cached[0] < _LIVE_NAMES_TTL_SECONDS:
         return cached[1]
 
@@ -390,16 +388,57 @@ async def fetch_live_achievement_names(
     entries = block.get("achievements") if isinstance(block, dict) else None
     if not isinstance(entries, list):
         return None
+    percentages: dict[str, float] = {}
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("name"):
+            continue
+        raw_pct = e.get("percent")
+        try:
+            pct = round(float(raw_pct), 2) if raw_pct is not None and not isinstance(raw_pct, bool) else None
+        except (TypeError, ValueError):
+            pct = None
+        if pct is not None:
+            percentages[e["name"]] = pct
     names = frozenset(e["name"] for e in entries if isinstance(e, dict) and e.get("name"))
     if not names:
         return None
-    _live_names_cache[appid] = (time.monotonic(), names)
-    return names
+    now = time.monotonic()
+    _live_names_cache[appid] = (now, names)
+    _live_percentages_cache[appid] = (now, percentages)
+    return percentages
+
+
+async def fetch_live_achievement_names(
+    appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane = Lane.BACKGROUND,
+    stats: Optional[SteamCallStats] = None, raise_on_block: bool = False,
+) -> frozenset | None:
+    """Names of the achievements Steam currently lists as live for a game
+    (GetGlobalAchievementPercentagesForApp, a public call that needs no key).
+
+    None when Steam did not give a usable list; callers then keep the player's
+    own list as it is. Failures are never cached. With `raise_on_block`, a stop
+    from the shared rules (a cap or a rest) is raised instead, so the caller can
+    tell "Steam gave no list" from "no call was made" and not save a total it
+    could not check.
+    """
+    cached = _live_names_cache.get(appid)
+    if cached is not None and time.monotonic() - cached[0] < _LIVE_NAMES_TTL_SECONDS:
+        return cached[1]
+    percentages = await fetch_global_achievement_percentages(
+        appid, client=client, lane=lane, stats=stats, raise_on_block=raise_on_block,
+    )
+    if percentages is None:
+        return None
+    cached = _live_names_cache.get(appid)
+    return cached[1] if cached is not None else frozenset(percentages.keys())
+
+
+_UNSET = object()
 
 
 async def _only_earnable(
     achievements: list, appid: int, client: Optional[httpx.AsyncClient] = None, *, lane: Lane,
-    stats: Optional[SteamCallStats] = None,
+    stats: Optional[SteamCallStats] = None, live_names: object = _UNSET,
 ) -> list:
     """Drop locked achievements Steam does not list as live (see
     services/achievement_totals.py). Anything unclear leaves the list as is."""
@@ -408,9 +447,12 @@ async def _only_earnable(
     has_locked = any(isinstance(a, dict) and not _achievement_is_unlocked(a) for a in achievements)
     if not has_locked:
         return achievements
-    live = await fetch_live_achievement_names(
-        appid, client, lane=lane, stats=stats, raise_on_block=stats is not None
-    )
+    if live_names is _UNSET:
+        live = await fetch_live_achievement_names(
+            appid, client, lane=lane, stats=stats, raise_on_block=stats is not None
+        )
+    else:
+        live = live_names  # type: ignore[assignment]
     kept, _ = earnable_subset(achievements, live)
     return kept
 
@@ -466,6 +508,7 @@ async def fetch_achievement_schema(appid: int, *, lane: Lane = Lane.INTERACTIVE)
             # achievement (exactly the case a nudge cites).
             "description": entry.get("description"),
             "hidden": bool(entry.get("hidden")),
+            "icon_url": entry.get("icon"),
         }
     return schema
 
@@ -483,7 +526,15 @@ async def fetch_achievement_detail(steam_id: str, appid: int, *, lane: Lane = La
     achievements = await _fetch_player_achievements_raw(steam_id, appid, lane=lane)
     if achievements is None:
         return None
-    achievements = await _only_earnable(achievements, appid, lane=lane)
+    raw_percentages = await fetch_global_achievement_percentages(appid, lane=lane)
+    cached_names = _live_names_cache.get(appid)
+    live_names = (
+        cached_names[1]
+        if cached_names is not None and raw_percentages is not None
+        else (frozenset(raw_percentages.keys()) if raw_percentages is not None else None)
+    )
+    achievements = await _only_earnable(achievements, appid, lane=lane, live_names=live_names)
+    percentages = raw_percentages or {}
     schema = await fetch_achievement_schema(appid, lane=lane) or {}
 
     entries = []
@@ -495,6 +546,7 @@ async def fetch_achievement_detail(steam_id: str, appid: int, *, lane: Lane = La
             continue
         detail = schema.get(apiname, {})
         unlock_ts = ach.get("unlocktime")
+        rarity_pct = percentages.get(apiname)
         entries.append({
             "external_key": apiname,
             "name": detail.get("name"),
@@ -504,6 +556,9 @@ async def fetch_achievement_detail(steam_id: str, appid: int, *, lane: Lane = La
                 datetime.fromtimestamp(unlock_ts, tz=timezone.utc)
                 if isinstance(unlock_ts, (int, float)) and unlock_ts > 0 else None
             ),
+            "rarity_pct": rarity_pct,
+            "is_rare": (rarity_pct < 10.0) if rarity_pct is not None else None,
+            "icon_url": detail.get("icon_url"),
         })
     return entries
 

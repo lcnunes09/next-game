@@ -129,6 +129,8 @@ class PSNTitle:
     trophies_total: Optional[int] = None
     points_earned: Optional[int] = None
     points_total: Optional[int] = None
+    earned_tiers: Optional[dict[str, int]] = None
+    defined_tiers: Optional[dict[str, int]] = None
     #: PSN's own cover art. A fallback for titles IGDB never confidently
     #: matches, the same role Xbox's display_image plays for its own titles —
     #: IGDB's cover is preferred when a match exists, this fills the gap when
@@ -218,6 +220,73 @@ _PSN_PLATFORM_TYPE_VALUES = {
 }
 
 
+def _parse_rarity_pct(raw) -> Optional[float]:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, str):
+        raw = raw.strip().rstrip("%").strip()
+    try:
+        return round(float(raw), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_is_rare(raw_rare, rarity_pct: Optional[float]) -> Optional[bool]:
+    if isinstance(raw_rare, bool):
+        return raw_rare
+    if raw_rare is not None:
+        val = getattr(raw_rare, "value", raw_rare)
+        if isinstance(val, int) and not isinstance(val, bool):
+            # PSNAWP TrophyRarity: ULTRA_RARE=0, VERY_RARE=1, RARE=2, COMMON=3
+            return val in (0, 1, 2)
+    if rarity_pct is not None:
+        return rarity_pct < 10.0
+    return None
+
+
+def _extract_trophy_level(summary) -> Optional[int]:
+    if summary is None:
+        return None
+    level = getattr(summary, "trophy_level", None)
+    if isinstance(level, int) and not isinstance(level, bool):
+        return level
+    return None
+
+
+def fetch_trophy_level(npsso: str) -> Optional[int]:
+    """Read the linked account's PSN trophy level from trophy_summary()."""
+    psnawp = _make_client(npsso)
+    try:
+        summary = psnawp.me().trophy_summary()
+        return _extract_trophy_level(summary)
+    except Exception:  # noqa: BLE001
+        logger.warning("PSN: trophy level fetch failed", exc_info=True)
+        return None
+
+
+def fetch_trophy_groups_summary(npsso: str, np_communication_id: str, console: str) -> dict[str, str] | None:
+    """Return {trophy_group_id: trophy_group_name} for one title, or None on failure."""
+    from psnawp_api.models.trophies.trophy_constants import PlatformType
+
+    platform_value = _PSN_PLATFORM_TYPE_VALUES.get(console)
+    if platform_value is None:
+        return None
+
+    psnawp = _make_client(npsso)
+    try:
+        summary = psnawp.me().trophy_groups_summary(np_communication_id, PlatformType(platform_value))
+        groups = getattr(summary, "trophy_groups", None) or ()
+        return {
+            str(gid): str(name)
+            for g in groups
+            if (gid := getattr(g, "trophy_group_id", None)) is not None
+            and (name := getattr(g, "trophy_group_name", None))
+        }
+    except Exception:  # noqa: BLE001
+        logger.warning("PSN: trophy groups summary fetch failed for %s", np_communication_id, exc_info=True)
+        return None
+
+
 def fetch_trophy_detail(npsso: str, np_communication_id: str, console: str) -> list[dict] | None:
     """
     Every individual trophy for one title — name, description, earned
@@ -260,18 +329,34 @@ def fetch_trophy_detail(npsso: str, np_communication_id: str, console: str) -> l
             if trophy_id is None:
                 continue
             trophy_type = getattr(t, "trophy_type", None)
+            trophy_type_val = getattr(trophy_type, "value", None)
+            trophy_group_id = getattr(t, "trophy_group_id", None)
+            rarity_pct = _parse_rarity_pct(getattr(t, "trophy_earned_rate", None))
+            is_rare = _parse_is_rare(getattr(t, "trophy_rare", None), rarity_pct)
+            is_base_game = (
+                trophy_group_id == "default"
+                if isinstance(trophy_group_id, str) and trophy_group_id
+                else None
+            )
             entries.append({
                 "external_key": str(trophy_id),
                 "name": getattr(t, "trophy_name", None),
                 "description": getattr(t, "trophy_detail", None),
                 "unlocked": bool(getattr(t, "earned", False)),
                 "unlocked_at": getattr(t, "earned_date_time", None),
-                "trophy_group_id": getattr(t, "trophy_group_id", None),
+                "trophy_group_id": trophy_group_id,
                 # trophy_type is PSNAWP's own TrophyType enum (bronze/silver/
                 # gold/platinum) — stored as its plain string value so a
                 # Platinum row can be identified later without importing
                 # PSNAWP's enum outside this module.
-                "trophy_type": getattr(trophy_type, "value", None),
+                "trophy_type": trophy_type_val,
+                "rarity_pct": rarity_pct,
+                "points": TROPHY_POINTS.get(trophy_type_val),
+                "is_rare": is_rare,
+                "is_base_game": is_base_game,
+                "set_id": trophy_group_id,
+                "set_name": None,
+                "icon_url": getattr(t, "trophy_icon_url", None),
             })
         return entries
     except Exception:  # noqa: BLE001 — any of PSNAWP's several failure modes
@@ -444,7 +529,7 @@ def _apply_trophies(title: PSNTitle, trophy_title) -> None:
     if earned is None or defined is None:
         return
 
-    def tally(tiers) -> tuple[int, int]:
+    def tally(tiers) -> tuple[int, int, dict[str, int]]:
         # `tiers` (earned_trophies/defined_trophies) may be a dataclass-like
         # object with real attributes or a plain dict — handled with an
         # explicit isinstance branch rather than `getattr(...) or
@@ -454,14 +539,16 @@ def _apply_trophies(title: PSNTitle, trophy_title) -> None:
         get = tiers.get if isinstance(tiers, dict) else lambda k, d=0: getattr(tiers, k, d)
         count = 0
         points = 0
+        counts: dict[str, int] = {}
         for tier, value in TROPHY_POINTS.items():
-            n = get(tier, 0) or 0
+            n = int(get(tier, 0) or 0)
+            counts[tier] = n
             count += n
             points += n * value
-        return count, points
+        return count, points, counts
 
-    title.trophies_unlocked, title.points_earned = tally(earned)
-    title.trophies_total, title.points_total = tally(defined)
+    title.trophies_unlocked, title.points_earned, title.earned_tiers = tally(earned)
+    title.trophies_total, title.points_total, title.defined_tiers = tally(defined)
     title.np_communication_id = getattr(trophy_title, "np_communication_id", None)
 
 
