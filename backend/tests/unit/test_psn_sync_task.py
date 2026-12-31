@@ -94,6 +94,25 @@ class TestSuccessfulSync:
 
         assert seen == ["the-real-npsso-value"]
 
+    def test_forwards_trophy_level_to_import_library(self, db, monkeypatch):
+        user = make_user(db)
+        account = _account(db, user)
+        captured = {}
+
+        def fake_import(db_, user_, titles, *, trophy_level=None):
+            captured["trophy_level"] = trophy_level
+            return {"imported": len(titles), "failed": 0}
+
+        monkeypatch.setattr(
+            "services.psn.fetch_library",
+            lambda token: {"titles": ["fake-title"], "trophy_level": 312},
+        )
+        monkeypatch.setattr("services.psn_sync.import_library", fake_import)
+
+        run_psn_sync(db, account)
+
+        assert captured["trophy_level"] == 312
+
 
 class TestDetailsEnrichment:
     def test_a_successful_sync_starts_game_details_loading(self, db, monkeypatch):

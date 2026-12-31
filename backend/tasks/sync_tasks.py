@@ -535,7 +535,11 @@ def run_psn_sync(db, account) -> dict:
 
     try:
         snapshot = psn.fetch_library(account.oauth_token)
-        result = psn_sync.import_library(db, account.user, snapshot["titles"])
+        trophy_level = snapshot.get("trophy_level")
+        if trophy_level is not None:
+            result = psn_sync.import_library(db, account.user, snapshot["titles"], trophy_level=trophy_level)
+        else:
+            result = psn_sync.import_library(db, account.user, snapshot["titles"])
         account.last_sync_at = datetime.now(timezone.utc)
         sync_state.record_result(account, sync_state.OK)
         call_guard.finish_sync(get_settings().redis_url, "psn", ok=True)
