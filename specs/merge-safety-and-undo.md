@@ -90,7 +90,7 @@ This spec introduces three independent safety and recovery layers — each shipp
 
 ### Nice-to-have
 - [ ] Include structured `conflict: { platform, loser_ids, winner_ids }` fields alongside `detail.message` on `409 same_platform_conflict` from `POST /api/library/merge` so future UI never needs to parse message text.
-- [ ] Snapshot automatic merges from `backend/api/igdb.py` (`merge_source="auto"`) as well, with a retention policy (see decision table below).
+- [x] Snapshot automatic merges from `backend/api/igdb.py` (`merge_source="auto"`) as well, with a retention policy (see decision table below).
 - [ ] Link each row in **Recent Merges** directly to open the surviving game's `GameDetailModal`.
 
 ### Out of scope
@@ -274,3 +274,4 @@ All open questions resolved on 2026-12-30:
 | 2026-12-30 | Phase 3 implemented: `users.merge_history_retention_days` + `merge_history` table (`0083_merge_history.py`), manual merge snapshotting/pruning/undo endpoints, Library post-merge Undo banner, and Settings Recent Merges card | builder |
 | 2026-12-30 | Phase 3 refinement: move **Undo merge** out of the ephemeral top-of-page banner on `/library` into `GameDetailModal` persistently alongside **Split / Unlink duplicate platform IDs**; add optional `winner_game_id` filter to `GET /api/library/merges`; replace `/library` post-merge banner with a lightweight toast | builder |
 | 2026-12-30 | Closed out spec as `done` across merged PRs #484 (`feat/merge-conflict-friction`), #485 (`fix/merge-dialog-conflict-polish`), #486 (`feat/split-platform-refs`), #487 (`feat/merge-history-undo`), #488 (`feat/modal-undo-merge`), and #489 (`fix/modal-undo-polish`) | release-keeper |
+| 2026-12-31 | Opted automatic IGDB merges in `backend/api/igdb.py` into `merge_history` with `merge_source="auto"` for owning users, reusing `users.merge_history_retention_days` pruning (catalog-only merges and blocked conflicts record no row) | builder |

@@ -15,7 +15,7 @@ from typing import Optional
 from database import get_db
 import logging
 
-from models import Game, UserGame
+from models import Game, User, UserGame
 from services import enrichment_state, game_merge, igdb_match, library_cache
 from services import call_guard, call_policy, http_identity
 from services.rate_limiter import acquire_async, Lane, RateLimitTimeout
@@ -434,7 +434,27 @@ def _apply_igdb_match(game: Game, db: Session, igdb_data: dict, confidence: floa
         logger.info(
             "IGDB: %r already exists as game %s — merging", original.name, winner.id
         )
-        game = game_merge.merge(db, loser=loser, winner=winner)
+        merge_owner_ids = {
+            uid
+            for (uid,) in db.query(UserGame.user_id)
+            .filter(UserGame.game_id.in_([loser.id, winner.id]))
+            .distinct()
+        }
+        if merge_owner_ids:
+            owners = (
+                db.query(User.id, User.merge_history_retention_days)
+                .filter(User.id.in_(merge_owner_ids))
+                .all()
+            )
+            game, _ = game_merge.merge_and_record_for_users(
+                db,
+                {uid: days for uid, days in owners},
+                loser=loser,
+                winner=winner,
+                merge_source="auto",
+            )
+        else:
+            game = game_merge.merge(db, loser=loser, winner=winner)
         merged = True
 
     parsed = parse_igdb_data(igdb_data)
