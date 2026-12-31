@@ -31,6 +31,13 @@ interface AchievementEmblemProps {
   className?: string
 }
 
+const PNG_EMBLEMS = new Set<AchievementEmblemName>([
+  "psn-platinum",
+  "psn-gold",
+  "psn-silver",
+  "psn-bronze",
+])
+
 export function AchievementEmblem({
   name,
   size = 24,
@@ -38,9 +45,10 @@ export function AchievementEmblem({
   decorative = true,
   className,
 }: AchievementEmblemProps) {
+  const ext = PNG_EMBLEMS.has(name) ? "png" : "svg"
   return (
     <img
-      src={`/icons/achievements/${name}.svg`}
+      src={`/icons/achievements/${name}.${ext}`}
       width={size}
       height={size}
       alt={decorative ? "" : (alt ?? EMBLEM_LABELS[name])}
