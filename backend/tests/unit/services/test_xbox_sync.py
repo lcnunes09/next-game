@@ -155,6 +155,131 @@ def test_mythic_unlocked_persists_and_stays_permanent_after_dlc(db):
     assert source.platform_extra["mythic_unlocked_at"] == unlocked_at.isoformat()
 
 
+def test_mythic_100_percent_1000g_is_unlocked(db):
+    user = make_user(db)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9010",
+        achievements_unlocked=40,
+        achievements_total=40,
+        gamerscore=1000,
+        gamerscore_total=1000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_unlocked"] is True
+
+
+def test_mythic_heuristic_unlocks_at_1000g_when_dlc_raises_total(db):
+    user = make_user(db)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9011",
+        achievements_unlocked=71,
+        achievements_total=74,
+        gamerscore=1650,
+        gamerscore_total=2000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_unlocked"] is True
+
+
+def test_mythic_below_1000g_without_full_completion_is_not_unlocked(db):
+    user = make_user(db)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9012",
+        achievements_unlocked=40,
+        achievements_total=44,
+        gamerscore=800,
+        gamerscore_total=1000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert not (source.platform_extra or {}).get("mythic_unlocked")
+
+
+def test_mythic_manual_false_overrides_heuristic_and_100_pct_across_resync(db):
+    user = make_user(db)
+    unlocked_at = datetime(2026, 6, 15, 10, 0, tzinfo=timezone.utc)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9013",
+        achievements_unlocked=71,
+        achievements_total=74,
+        gamerscore=1650,
+        gamerscore_total=2000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    source.platform_extra = {
+        "mythic_manual": False,
+        "mythic_unlocked": False,
+        "mythic_unlocked_at": unlocked_at.isoformat(),
+    }
+    db.commit()
+
+    # Re-sync with 1650/2000G (heuristic would unlock)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9013",
+        achievements_unlocked=71,
+        achievements_total=74,
+        gamerscore=1650,
+        gamerscore_total=2000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_manual"] is False
+    assert source.platform_extra["mythic_unlocked"] is False
+    assert source.platform_extra["mythic_unlocked_at"] == unlocked_at.isoformat()
+
+    # Re-sync with 100% completion (auto rule would unlock)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9013",
+        achievements_unlocked=40,
+        achievements_total=40,
+        gamerscore=1000,
+        gamerscore_total=1000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_manual"] is False
+    assert source.platform_extra["mythic_unlocked"] is False
+    assert source.platform_extra["mythic_unlocked_at"] == unlocked_at.isoformat()
+
+
+def test_mythic_manual_true_forces_mythic_below_1000g_across_resync(db):
+    user = make_user(db)
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9014",
+        achievements_unlocked=40,
+        achievements_total=44,
+        gamerscore=800,
+        gamerscore_total=1000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    source.platform_extra = {"mythic_manual": True, "mythic_unlocked": True}
+    db.commit()
+
+    xbox_sync.upsert_title(db, user, _title(
+        title_id="9014",
+        achievements_unlocked=40,
+        achievements_total=44,
+        gamerscore=800,
+        gamerscore_total=1000,
+    ))
+    db.commit()
+
+    source = db.query(UserGameSource).one()
+    assert source.platform_extra["mythic_manual"] is True
+    assert source.platform_extra["mythic_unlocked"] is True
+
+
 def test_a_confirmed_igdb_match_keeps_its_name_on_resync(db):
     """Once IGDB has matched an edition-specific catalog entry, Xbox's own
     catalog name must not silently override it on every sync (see

@@ -1,7 +1,24 @@
-import { describe, it, expect } from "vitest"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import { GameAchievementDrawer } from "@/components/achievements/GameAchievementDrawer"
+import * as api from "@/lib/api"
 import type { GameAchievementsDetailResponse } from "@/types"
+
+vi.mock("sonner", () => ({
+  toast: {
+    error: vi.fn(),
+    success: vi.fn(),
+  },
+}))
+
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api")
+  return {
+    ...actual,
+    setXboxMythicStatus: vi.fn(),
+  }
+})
 
 const xboxMythicUnlocked: GameAchievementsDetailResponse = {
   game_id: 10,
@@ -293,6 +310,10 @@ const switchOnlyDetail: GameAchievementsDetailResponse = {
 }
 
 describe("GameAchievementDrawer", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
   it("renders Xbox 3-card strip with Mythic unlocked state and expands grouped sets drawer", () => {
     render(<GameAchievementDrawer detail={xboxMythicUnlocked} />)
 
@@ -364,5 +385,91 @@ describe("GameAchievementDrawer", () => {
     expect(screen.getByText("No achievement system")).toBeInTheDocument()
     expect(screen.queryByText("0%")).not.toBeInTheDocument()
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+  })
+
+  it("toggles Xbox Mythic off via setXboxMythicStatus and notifies callbacks", async () => {
+    const mockSet = vi.mocked(api.setXboxMythicStatus)
+    mockSet.mockResolvedValueOnce({
+      game_id: 10,
+      mythic_unlocked: false,
+      mythic_manual: false,
+      mythic_unlocked_at: "2026-01-20T18:30:00Z",
+    })
+    const onMythicChange = vi.fn()
+    const onLibraryChanged = vi.fn()
+
+    render(
+      <GameAchievementDrawer
+        detail={xboxMythicUnlocked}
+        onMythicChange={onMythicChange}
+        onLibraryChanged={onLibraryChanged}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /remove mythic/i }))
+
+    await waitFor(() => {
+      expect(mockSet).toHaveBeenCalledWith(10, false)
+    })
+    expect(onMythicChange).toHaveBeenCalledWith({
+      game_id: 10,
+      mythic_unlocked: false,
+      mythic_manual: false,
+      mythic_unlocked_at: "2026-01-20T18:30:00Z",
+    })
+    expect(onLibraryChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it("toggles Xbox Mythic on via setXboxMythicStatus and notifies callbacks", async () => {
+    const mockSet = vi.mocked(api.setXboxMythicStatus)
+    mockSet.mockResolvedValueOnce({
+      game_id: 10,
+      mythic_unlocked: true,
+      mythic_manual: true,
+      mythic_unlocked_at: null,
+    })
+    const onMythicChange = vi.fn()
+    const onLibraryChanged = vi.fn()
+
+    render(
+      <GameAchievementDrawer
+        detail={xboxMythicLocked}
+        onMythicChange={onMythicChange}
+        onLibraryChanged={onLibraryChanged}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /mark mythic/i }))
+
+    await waitFor(() => {
+      expect(mockSet).toHaveBeenCalledWith(10, true)
+    })
+    expect(onMythicChange).toHaveBeenCalledWith({
+      game_id: 10,
+      mythic_unlocked: true,
+      mythic_manual: true,
+      mythic_unlocked_at: null,
+    })
+    expect(onLibraryChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows an error toast when toggling Xbox Mythic fails", async () => {
+    const mockSet = vi.mocked(api.setXboxMythicStatus)
+    mockSet.mockRejectedValueOnce(new api.ApiError(500, "Server error"))
+    const onLibraryChanged = vi.fn()
+
+    render(
+      <GameAchievementDrawer
+        detail={xboxMythicLocked}
+        onLibraryChanged={onLibraryChanged}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /mark mythic/i }))
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalled()
+    })
+    expect(onLibraryChanged).not.toHaveBeenCalled()
   })
 })

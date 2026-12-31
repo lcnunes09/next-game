@@ -235,6 +235,9 @@ export default function AchievementsPage() {
         userGame={selectedUserGame}
         open={modalOpen}
         onOpenChange={setModalOpen}
+        onLibraryChanged={() => {
+          void loadHub(activePlatform)
+        }}
       />
     </div>
   )

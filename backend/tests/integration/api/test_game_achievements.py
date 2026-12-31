@@ -320,3 +320,143 @@ async def test_game_achievements_switch_only_and_404(
 
     missing = await client.get("/api/achievements/game/999999")
     assert missing.status_code == 404
+
+
+async def test_xbox_mythic_heuristic_applies_live_in_game_and_hub_responses(
+    client: AsyncClient, db
+):
+    user = make_user(db)
+    game = make_game(db, name="DLC Complete Title", steam_appid=None)
+    ug = make_user_game(db, user, game)
+    _add_source(
+        db,
+        ug,
+        "xbox",
+        achievements_unlocked=71,
+        achievements_total=74,
+        completion_pct=95.9,
+        points_earned=1650,
+        points_total=2000,
+        platform_extra=None,
+    )
+    other = make_game(db, name="Partial Xbox Title", steam_appid=None)
+    ug_other = make_user_game(db, user, other)
+    _add_source(
+        db,
+        ug_other,
+        "xbox",
+        achievements_unlocked=40,
+        achievements_total=44,
+        completion_pct=90.9,
+        points_earned=800,
+        points_total=1000,
+        platform_extra=None,
+    )
+    db.commit()
+
+    detail_resp = await client.get(f"/api/achievements/game/{game.id}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["platforms"][0]["mythic_unlocked"] is True
+
+    other_resp = await client.get(f"/api/achievements/game/{other.id}")
+    assert other_resp.status_code == 200
+    assert other_resp.json()["platforms"][0]["mythic_unlocked"] is False
+
+    hub_resp = await client.get("/api/achievements/hub?platform=xbox")
+    assert hub_resp.status_code == 200
+    hub = hub_resp.json()
+    assert hub["summaries"]["xbox"]["mythic_count"] == 1
+    by_id = {g["game_id"]: g for g in hub["games"]}
+    assert by_id[game.id]["mythic_unlocked"] is True
+    assert by_id[other.id]["mythic_unlocked"] is False
+
+
+async def test_patch_xbox_mythic_toggle_and_reset(client: AsyncClient, db):
+    user = make_user(db)
+    game = make_game(db, name="Toggleable Xbox Game", steam_appid=None)
+    ug = make_user_game(db, user, game)
+    src = _add_source(
+        db,
+        ug,
+        "xbox",
+        achievements_unlocked=71,
+        achievements_total=74,
+        completion_pct=95.9,
+        points_earned=1650,
+        points_total=2000,
+        platform_extra=None,
+    )
+    db.commit()
+
+    # Override heuristic to False
+    resp_false = await client.patch(
+        f"/api/achievements/game/{game.id}/mythic",
+        json={"mythic_unlocked": False},
+    )
+    assert resp_false.status_code == 200
+    body_false = resp_false.json()
+    assert body_false["game_id"] == game.id
+    assert body_false["mythic_unlocked"] is False
+    assert body_false["mythic_manual"] is False
+
+    # Confirm live GET /game and GET /hub honor mythic_manual=False
+    detail_resp = await client.get(f"/api/achievements/game/{game.id}")
+    assert detail_resp.json()["platforms"][0]["mythic_unlocked"] is False
+    assert detail_resp.json()["platforms"][0]["mythic_manual"] is False
+
+    hub_resp = await client.get("/api/achievements/hub?platform=xbox")
+    assert hub_resp.json()["summaries"]["xbox"]["mythic_count"] == 0
+
+    # Reset to auto (null) -> heuristic brings Mythic back to True
+    resp_reset = await client.patch(
+        f"/api/achievements/game/{game.id}/mythic",
+        json={"mythic_unlocked": None},
+    )
+    assert resp_reset.status_code == 200
+    body_reset = resp_reset.json()
+    assert body_reset["mythic_unlocked"] is True
+    assert body_reset["mythic_manual"] is None
+
+    db.refresh(src)
+    assert "mythic_manual" not in (src.platform_extra or {})
+
+    # Explicitly force True
+    resp_true = await client.patch(
+        f"/api/achievements/game/{game.id}/mythic",
+        json={"mythic_unlocked": True},
+    )
+    assert resp_true.status_code == 200
+    assert resp_true.json()["mythic_unlocked"] is True
+    assert resp_true.json()["mythic_manual"] is True
+
+
+async def test_patch_xbox_mythic_404_for_non_xbox_and_unowned(client: AsyncClient, db):
+    user = make_user(db)
+    steam_game = make_game(db, name="Steam Only", steam_appid=999)
+    ug = make_user_game(db, user, steam_game)
+    _add_source(db, ug, "steam", achievements_unlocked=5, achievements_total=10)
+    db.commit()
+
+    resp_steam = await client.patch(
+        f"/api/achievements/game/{steam_game.id}/mythic",
+        json={"mythic_unlocked": True},
+    )
+    assert resp_steam.status_code == 404
+
+    resp_missing = await client.patch(
+        "/api/achievements/game/999999/mythic",
+        json={"mythic_unlocked": True},
+    )
+    assert resp_missing.status_code == 404
+
+
+async def test_patch_xbox_mythic_requires_auth():
+    from httpx import ASGITransport
+    from main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as anon:
+        resp = await anon.patch(
+            "/api/achievements/game/1/mythic",
+            json={"mythic_unlocked": True},
+        )
+    assert resp.status_code == 401
