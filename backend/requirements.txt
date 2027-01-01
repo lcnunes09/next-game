@@ -1,6 +1,6 @@
 # Web framework
 fastapi>=0.162.2
-uvicorn[standard]>=0.32.0
+uvicorn[standard]>=0.58.0
 
 # Database
 # SQLAlchemy 2.1 maps a bare postgresql:// URL to psycopg (v3); this image
