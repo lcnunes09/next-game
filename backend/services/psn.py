@@ -408,6 +408,15 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
             raise  # unknown: recorded as a failed sync, never as an expired code
         raise classified from exc
 
+    trophy_level = None
+    try:
+        trophy_level = _extract_trophy_level(client.trophy_summary())
+    except Exception as exc:  # noqa: BLE001
+        classified = _classify_fetch_error(exc)
+        if classified is not None:
+            raise classified from exc
+        logger.warning("PSN: trophy level fetch failed during library sync", exc_info=True)
+
     trophies_by_name = {normalise(getattr(t, "title_name", "") or ""): t for t in trophy_titles}
     # Fallback pass only — an edition-stripped key that collides with a
     # trophy title already reachable by its exact name would just overwrite
@@ -484,7 +493,7 @@ def fetch_library(npsso: str, limit: Optional[int] = None) -> dict:
         "PSN: %d played title(s), %d trophy title(s), %d unmatched trophy title(s) added separately",
         len(played), len(trophy_titles), len(unmatched_trophy_titles),
     )
-    return {"titles": titles}
+    return {"titles": titles, "trophy_level": trophy_level}
 
 
 #: PSNAWP's own PlatformType.value strings -> our platform constants. Not

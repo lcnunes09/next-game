@@ -894,3 +894,37 @@ class TestTrophyMetadataCapture:
         assert psn._parse_rarity_pct("12.3%") == 12.3
         assert psn._parse_rarity_pct(None) is None
         assert psn._parse_rarity_pct("invalid") is None
+
+    def test_fetch_library_includes_trophy_level_in_snapshot(self, monkeypatch):
+        class _SummaryClient(_FakeClient):
+            def trophy_summary(self):
+                return SimpleNamespace(trophy_level=312)
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_SummaryClient()))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["trophy_level"] == 312
+
+    def test_fetch_library_sets_trophy_level_none_when_summary_fails(self, monkeypatch):
+        class _BrokenSummaryClient(_FakeClient):
+            def trophy_summary(self):
+                raise RuntimeError("summary unavailable")
+
+        client = _BrokenSummaryClient(titles=[_title(name="Bloodborne")])
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(client))
+
+        result = psn.fetch_library("fake-npsso")
+
+        assert result["trophy_level"] is None
+        assert len(result["titles"]) == 1
+
+    def test_fetch_library_propagates_guard_stop_from_trophy_summary(self, monkeypatch):
+        class _RateLimitedSummaryClient(_FakeClient):
+            def trophy_summary(self):
+                raise psn_rate_limit.PSNRateLimitExceeded("budget exhausted")
+
+        monkeypatch.setattr(psn, "_make_client", lambda npsso: _FakePSNAWP(_RateLimitedSummaryClient()))
+
+        with pytest.raises(psn.PSNBudgetStopped):
+            psn.fetch_library("fake-npsso")
