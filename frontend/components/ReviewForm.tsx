@@ -16,6 +16,7 @@ const REVIEW_TIPS = [
 interface ReviewFormProps {
   gameId: number
   gameName: string
+  onHasReviewChange?: (hasReview: boolean) => void
 }
 
 //: How long to wait after the user stops typing before saving — long
@@ -25,7 +26,7 @@ const AUTOSAVE_DELAY_MS = 1200
 
 type SaveState = "idle" | "saving" | "saved" | "error"
 
-export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
+export function ReviewForm({ gameId, gameName, onHasReviewChange }: ReviewFormProps) {
   const [reviewText, setReviewText] = useState("")
   const [wouldRecommend, setWouldRecommend] = useState<boolean | null>(null)
   const [loadingExisting, setLoadingExisting] = useState(true)
@@ -75,8 +76,10 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
         setWouldRecommend(review.would_recommend)
         hasExistingReviewRef.current = true
         lastSavedRef.current = { reviewText: review.review_text, wouldRecommend: review.would_recommend }
+        onHasReviewChange?.(true)
       } catch {
         // No existing review, that's fine — starts in create mode.
+        if (!cancelled) onHasReviewChange?.(false)
       } finally {
         if (!cancelled) setLoadingExisting(false)
       }
@@ -85,7 +88,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
     return () => {
       cancelled = true
     }
-  }, [gameId])
+  }, [gameId, onHasReviewChange])
 
   const save = useCallback(async (text: string, recommend: boolean | null) => {
     if (!text.trim()) return
@@ -103,6 +106,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
       } else {
         await createReview(data)
         hasExistingReviewRef.current = true
+        onHasReviewChange?.(true)
       }
       lastSavedRef.current = { reviewText: text, wouldRecommend: recommend }
       setSaveState("saved")
@@ -110,7 +114,7 @@ export function ReviewForm({ gameId, gameName }: ReviewFormProps) {
       console.error("Failed to save review:", error)
       setSaveState("error")
     }
-  }, [gameId])
+  }, [gameId, onHasReviewChange])
 
   // Debounced auto-save while typing.
   useEffect(() => {
