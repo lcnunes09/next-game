@@ -29,6 +29,12 @@ const IGDB_METADATA_STALENESS_DAYS = 90
 // it answered or something is wrong; waiting longer only hides that.
 const DETAILS_PLACEHOLDER_TIMEOUT_MS = 20_000
 
+// Cap release platforms shown before expanding to keep the metadata grid compact.
+const AVAILABLE_ON_CAP = 6
+
+// Collapse synopses longer than this behind a Show more toggle.
+const SYNOPSIS_TRUNCATE_LENGTH = 280
+
 interface GameDetailModalProps {
   userGame?: UserGame | null  // Optional - for library games
   game?: import("@/types").Game | null  // Optional - for recommendation games
@@ -98,6 +104,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [unlinkingRefId, setUnlinkingRefId] = useState<number | null>(null)
   const [hoverRating, setHoverRating] = useState(0)
   const [, setShowRarityInfo] = useState(false)
+  const [showAllPlatforms, setShowAllPlatforms] = useState(false)
+  const [showFullDescription, setShowFullDescription] = useState(false)
   const [fieldsSaveState, setFieldsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
   const [achievementDetail, setAchievementDetail] = useState<GameAchievementsDetailResponse | null>(null)
   const [loadingAchievements, setLoadingAchievements] = useState(false)
@@ -171,6 +179,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setLocalSources(userGame.sources ?? [])
       setHoverRating(0)
       setShowRarityInfo(false)
+      setShowAllPlatforms(false)
+      setShowFullDescription(false)
       setGame(userGame.game)
       // The values above are what's already persisted — without this, the
       // auto-save effect would see them as "changed" relative to whatever
@@ -185,6 +195,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       }
       setFieldsSaveState("idle")
     } else if (gameOnly && open) {
+      setShowAllPlatforms(false)
+      setShowFullDescription(false)
       setGame(gameOnly)
       setPlatformRefs([])
     }
@@ -810,10 +822,22 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     }
   }
 
+  const isLongDescription = (game.description?.length ?? 0) > SYNOPSIS_TRUNCATE_LENGTH
+  const visiblePlatforms = showAllPlatforms ? availableOn : availableOn.slice(0, AVAILABLE_ON_CAP)
+  const hiddenPlatformCount = Math.max(0, availableOn.length - AVAILABLE_ON_CAP)
+  const headerMetaLine = [game.release_year, game.developer].filter(Boolean).join(" · ")
+  const hasMetadataGrid =
+    Boolean(game.developer) ||
+    Boolean(game.release_year) ||
+    availableOn.length > 0 ||
+    (game.themes?.length ?? 0) > 0 ||
+    (game.game_modes?.length ?? 0) > 0 ||
+    (game.player_perspectives?.length ?? 0) > 0
+
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-3xl">
         {/*
           Radix expects DialogDescription in the tree when Content mounts; keep it
           first so aria-describedby resolves (avoids console warning).
@@ -821,23 +845,20 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         <DialogDescription className="sr-only">
           Library details for {game.name}: playtime, achievements, status, and personal rating.
         </DialogDescription>
-        <div className="relative h-60 w-full overflow-hidden rounded-t-xl">
+        <div className="relative h-44 sm:h-48 w-full overflow-hidden rounded-t-xl">
           <CoverImage
             srcs={heroSrcs}
             alt={game.name}
-            sizes="(max-width: 42rem) 100vw, 42rem"
+            sizes="(max-width: 48rem) 100vw, 48rem"
             priority
           />
           <div className="absolute inset-0 bg-linear-to-t from-bg-card via-bg-card/60 to-transparent" />
         </div>
 
         <div className="px-6 pb-6 -mt-12 relative">
-          <DialogHeader className="px-0 pb-4">
+          <DialogHeader className="px-0 pb-3">
             <DialogTitle className="text-xl">{game.name}</DialogTitle>
-            <DialogDescription className="sr-only">
-              Library details for {game.name}: playtime, achievements, status, and personal rating.
-            </DialogDescription>
-            <div className="flex flex-wrap gap-1.5 mt-2">
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
               {detailsPending && <DetailsPlaceholder className="h-6" />}
               {detailsState === "unavailable" && !game.genres?.length && (
                 <p className="text-xs text-text-muted">No extra details found for this game.</p>
@@ -847,6 +868,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   {g}
                 </span>
               ))}
+              {headerMetaLine && (
+                <span className="text-xs text-text-muted ml-1">
+                  {headerMetaLine}
+                </span>
+              )}
             </div>
             {/* Real player-voted tags (Souls-like, Roguelike, Difficult, ...) —
                 kept visually distinct (plain outline, no genre coloring) since
@@ -865,165 +891,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             )}
           </DialogHeader>
 
-          {/* Stats */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-            {inLibrary && userGame && (
-              <StatBox icon={Clock} label="Played" value={formatPlaytime(userGame.playtime_minutes)} />
-            )}
-            {/* An MMO or co-op-only game has no "Main Story" at all on HLTB
-                — its real time sits under hltb_coop instead (confirmed
-                live: "Project: Gorgon" has a real 56h Co-Op time with
-                every single-player field empty). Swaps the label rather
-                than adding a 4th box, since the two are mutually exclusive
-                in practice. */}
-            <StatBox
-              icon={Gamepad2}
-              label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
-              value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
-              color="green"
-              loading={detailsPending}
-            />
-            <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" loading={detailsPending} />
-            <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} loading={detailsPending} />
-            <StatBox
-              icon={Star}
-              label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
-              value={igdbRating ? formatRating(igdbRating.value) : "—"}
-              color="warning"
-              loading={detailsPending}
-            />
-          </div>
-          {detailsNotice && (
-            <div className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted" role="status">
-              <p>
-                {detailsNotice === "gave_up"
-                  ? "We couldn't load details for this game after several tries."
-                  : "Details for this game are taking longer than usual. The app keeps trying in the background."}
-              </p>
-              <button
-                type="button"
-                onClick={handleRetryDetails}
-                disabled={retryingDetails}
-                className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className={cn("h-3 w-3", retryingDetails && "animate-spin")} aria-hidden="true" />
-                Try again
-              </button>
-            </div>
-          )}
-          {hltbNoTimes && (
-            <div className="-mt-2 mb-4">
-              <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">
-                {game.hltb_listed_no_data
-                  ? "Listed on HowLongToBeat, but no completion times submitted yet."
-                  : "Not found on HowLongToBeat."}
-                <button
-                  type="button"
-                  onClick={handleRecheckHltb}
-                  disabled={recheckingHltb}
-                  className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
-                  {recheckingHltb ? "Rechecking…" : "Recheck"}
-                </button>
-                {/* Games under a genuinely different HLTB title (see
-                    handleManualHltbMatch's docstring) — Recheck can't bridge
-                    that, so this is the actual fix for that case, not
-                    offered when HLTB is already correctly matched with
-                    nothing submitted yet. */}
-                {!game.hltb_listed_no_data && !showHltbLinkInput && (
-                  <button
-                    type="button"
-                    onClick={() => setShowHltbLinkInput(true)}
-                    className="text-text-muted underline decoration-dotted hover:text-text-secondary"
-                  >
-                    Paste a link instead
-                  </button>
-                )}
-              </p>
-              {showHltbLinkInput && (
-                <div className="mt-1.5 flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={hltbLinkInput}
-                    onChange={(e) => setHltbLinkInput(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
-                    placeholder="https://howlongtobeat.com/game/..."
-                    className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleManualHltbMatch}
-                    disabled={submittingHltbLink || !hltbLinkInput.trim()}
-                    className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {submittingHltbLink ? "Matching…" : "Match"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setShowHltbLinkInput(false); setHltbLinkInput("") }}
-                    className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          {igdbNoRating && (
-            <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
-              No IGDB rating available.
-              <button
-                type="button"
-                onClick={handleRecheckIgdb}
-                disabled={recheckingIgdb}
-                className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
-                {recheckingIgdb ? "Rechecking…" : "Recheck match"}
-              </button>
-            </p>
-          )}
-
-          {/* Achievements - Library only */}
-          {inLibrary && userGame && (
-            <GameAchievementDrawer
-              key={achievementDetail?.game_id ?? game.id}
-              detail={achievementDetail}
-              loading={loadingAchievements && userGame.achievement_count > 0}
-              onLibraryChanged={onLibraryChanged}
-              onMythicChange={(updated) => {
-                setAchievementDetail((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        platforms: prev.platforms.map((p) =>
-                          p.platform === "xbox"
-                            ? {
-                                ...p,
-                                mythic_unlocked: updated.mythic_unlocked,
-                                mythic_manual: updated.mythic_manual,
-                                mythic_unlocked_at: updated.mythic_unlocked_at,
-                              }
-                            : p,
-                        ),
-                      }
-                    : prev,
-                )
-              }}
-            />
-          )}
-
-          {/* Ownership — Library only. One pill per platform this entry is
-              owned on; click the label to correct digital/physical, since no
-              sync provider can report that on its own; the × drops a copy
-              that no longer applies. "+ Add" records a genuinely separate
-              copy — the same title can be owned three ways at once (Steam
-              digital, PS4 physical, PS4 digital), each its own pill, not
-              something the toggle alone can create. The most recently
-              played source is marked "playing here" and the info icon
-              breaks the combined totals above down by source, since those
-              are a sum across every pill here, not just one. */}
+          {/* Ownership — Library only. Placed directly above Your Game so owned
+              copies and the "+ Add another copy" prompt stay above the fold. */}
           {isLibraryGame && (
             <div className="mb-4">
               {!inLibrary && (
@@ -1050,10 +919,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         // "Playing here" is the highlight that matters — digital
                         // vs physical is real information but shouldn't compete
                         // for attention, so it's a muted text tint on the word
-                        // itself (below) rather than a colored pill background:
-                        // a colored pill background would make a physical-only
-                        // copy always look "highlighted" even when it isn't
-                        // the one being played.
+                        // itself (below) rather than a colored pill background.
                         isCurrent
                           ? "bg-purple-500/20 text-purple-100 border-purple-500/50"
                           : "bg-bg-elevated text-text-secondary border-bg-border"
@@ -1072,13 +938,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                         </span>
                         {isCurrent && <span className="ml-1 font-semibold"> · playing here</span>}
                       </button>
-                      {/* Generic "playstation" is PSN sync's own fallback
-                          when a title's trophy data had nothing console-
-                          specific (see backend platforms.py's PS_CONSOLES
-                          docstring) — a synced source with real playtime/
-                          trophies can land here with no way to be
-                          corrected to a specific console without losing
-                          that data. */}
+                      {/* Generic "playstation" is PSN sync's own fallback when
+                          trophy data had nothing console-specific. */}
                       {isGenericPlaystation && (
                         <button
                           type="button"
@@ -1091,13 +952,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                           <Wrench className="h-3 w-3" />
                         </button>
                       )}
-                      {/* Unlike the remove control and the breakdown info
-                          icon below, this isn't gated on having 2+ sources:
-                          a single manually recorded copy has no
-                          last_played either, so it's just as unable to be
-                          auto-detected as "playing here" as any one pill
-                          in a multi-source game (e.g. a physical-only
-                          copy, one source total). */}
                       <button
                         type="button"
                         onClick={() => handleSetCurrent(source)}
@@ -1297,101 +1151,439 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             </div>
           )}
 
-          {/* Meta */}
-          <div className="mb-4 flex flex-wrap gap-4 text-sm text-text-secondary">
-            {game.developer && (
-              <span className="flex items-center gap-1.5">
-                <Building2 className="h-3.5 w-3.5" />
-                {game.developer}
-              </span>
-            )}
-            {game.release_year && (
-              <span className="flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5" />
-                {game.release_year}
-              </span>
-            )}
-          </div>
-
-          {/* Available on — IGDB's own release-platform list, verbatim.
-              Distinct from the Ownership section below (this user's own
-              copies). */}
-          {availableOn.length > 0 && (
-            <div className="mb-4">
-              <div className="flex items-center gap-2 mb-2">
-                <Joystick className="h-4 w-4 text-text-muted" />
-                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Available On</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {isPlatformExclusiveGame ? (
-                  <Badge variant="secondary" className="text-xs font-medium" title={`Only released on ${availableOn[0]}`}>
-                    {availableOn[0]} Exclusive
-                  </Badge>
-                ) : (
-                  availableOn.map((platform) => (
-                    <Badge key={platform} variant="outline" className="text-xs" title={`Available on ${platform}`}>
-                      {platform}
-                    </Badge>
-                  ))
+          {/* Your Game action bar — owned games only, placed above the fold */}
+          {inLibrary && userGame && (
+            <section
+              aria-label="Your game"
+              className="mb-4 rounded-xl border border-bg-border bg-bg-elevated/40 p-3.5 space-y-3"
+            >
+              {/* Row 1: Playtime, Status pills, Reset to auto, save state */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
+                      <Clock className="h-3.5 w-3.5 text-text-muted" aria-hidden="true" />
+                      {formatPlaytime(userGame.playtime_minutes)} played
+                    </span>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status">
+                      <span className="sr-only">Status</span>
+                      {STATUS_CONFIG.map(({ value, label, modalClass }) => {
+                        const isSelected = localStatus === value
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => handleStatusClick(value)}
+                            className={cn(
+                              "rounded-lg px-2.5 py-1 text-xs font-medium transition-all duration-300 relative focus:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400",
+                              isSelected
+                                ? cn(modalClass, "border border-current/60 ring-2 ring-offset-2 ring-offset-bg-card ring-current/70 shadow-lg")
+                                : "text-text-muted border border-transparent bg-bg-elevated/40 hover:bg-bg-elevated hover:text-text-primary"
+                            )}
+                          >
+                            {label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {statusLocked && (
+                      <button
+                        type="button"
+                        onClick={handleResetStatus}
+                        className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors"
+                        title="Reset to auto-detected"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Reset to auto
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
+                      {fieldsSaveState === "saving" && (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Saving…
+                        </>
+                      )}
+                      {fieldsSaveState === "saved" && (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-green-400" />
+                          Saved
+                        </>
+                      )}
+                      {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
+                    </div>
+                  </div>
+                </div>
+                {userGame.auto_pause_skipped_no_date && !statusLocked && localStatus === "playing" && (
+                  <p className="flex items-center gap-1.5 text-xs text-warning-300">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-400" aria-hidden="true" />
+                    <span>
+                      No last-played date on record, so auto-pause skipped this game. Choose a status
+                      above to set it manually.
+                    </span>
+                  </p>
                 )}
               </div>
-            </div>
+
+              {/* Row 2: 10-star Rating, Favorite, Trophy Hunt, Hide/Unhide */}
+              <div className="flex flex-wrap items-center gap-2 border-t border-bg-border/60 pt-2.5">
+                <div
+                  className="flex items-center gap-0.5"
+                  onMouseLeave={() => setHoverRating(0)}
+                >
+                  {[...Array(10)].map((_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`Rate ${i + 1} out of 10`}
+                      onClick={() => setLocalRating(i + 1 === localRating ? 0 : i + 1)}
+                      onMouseEnter={() => setHoverRating(i + 1)}
+                      className={cn(
+                        "h-5 w-5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 rounded",
+                        i < (hoverRating || localRating) ? "text-warning-400" : "text-text-muted hover:text-warning-600"
+                      )}
+                    >
+                      ★
+                    </button>
+                  ))}
+                  {localRating > 0 && (
+                    <span className="ml-1 text-xs text-text-muted">{localRating}/10</span>
+                  )}
+                </div>
+
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLocalFavorite(!localFavorite)}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
+                      localFavorite
+                        ? "text-warning-400 border-warning-500/30 bg-warning-500/10 hover:bg-warning-500/20"
+                        : "text-text-muted border-bg-border hover:text-warning-400 hover:border-warning-500/30 hover:bg-warning-500/10"
+                    )}
+                    title={localFavorite ? "Remove from favorites" : "Mark as favorite"}
+                  >
+                    <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-warning-400")} />
+                    {localFavorite ? "Favorited" : "Favorite"}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={localTrophyHunting}
+                    onClick={() => {
+                      const next = !localTrophyHunting
+                      setLocalTrophyHunting(next)
+                      if (next && localTrophyHuntGoal !== "base" && localTrophyHuntGoal !== "full") {
+                        setLocalTrophyHuntGoal("full")
+                      }
+                    }}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-card",
+                      localTrophyHunting
+                        ? "text-warning-300 border-warning-500/40 bg-warning-500/15 hover:bg-warning-500/20"
+                        : "text-text-muted border-bg-border hover:text-warning-300 hover:border-warning-500/30 hover:bg-warning-500/10"
+                    )}
+                    title={localTrophyHunting ? "Turn off Trophy Hunt" : "Pin to Active Trophy Hunts"}
+                  >
+                    <Target className="h-3.5 w-3.5" aria-hidden="true" />
+                    Trophy Hunt
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleHidden}
+                    disabled={saving}
+                    className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-text-secondary hover:bg-bg-elevated transition-colors border border-bg-border"
+                    title={userGame.hidden ? "Show in library" : "Hide from library"}
+                  >
+                    {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    {userGame.hidden ? "Unhide" : "Hide"}
+                  </button>
+                </div>
+              </div>
+
+              {localTrophyHunting && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <span className="text-xs text-text-muted">Hunt goal:</span>
+                  <div
+                    role="group"
+                    aria-label="Trophy Hunt goal"
+                    className="inline-flex items-center gap-1 rounded-lg border border-warning-500/25 bg-bg-elevated p-0.5"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={localTrophyHuntGoal === "base"}
+                      onClick={() => setLocalTrophyHuntGoal("base")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400",
+                        localTrophyHuntGoal === "base"
+                          ? "bg-warning-500/20 text-warning-300"
+                          : "text-text-muted hover:text-text-primary"
+                      )}
+                    >
+                      Base Game
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={localTrophyHuntGoal === "full"}
+                      onClick={() => setLocalTrophyHuntGoal("full")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400",
+                        localTrophyHuntGoal === "full"
+                          ? "bg-warning-500/20 text-warning-300"
+                          : "text-text-muted hover:text-text-primary"
+                      )}
+                    >
+                      Full 100%
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
           )}
 
+          {/* Achievements - Library only */}
+          {inLibrary && userGame && (
+            <GameAchievementDrawer
+              key={achievementDetail?.game_id ?? game.id}
+              detail={achievementDetail}
+              loading={loadingAchievements && userGame.achievement_count > 0}
+              onLibraryChanged={onLibraryChanged}
+              onMythicChange={(updated) => {
+                setAchievementDetail((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        platforms: prev.platforms.map((p) =>
+                          p.platform === "xbox"
+                            ? {
+                                ...p,
+                                mythic_unlocked: updated.mythic_unlocked,
+                                mythic_manual: updated.mythic_manual,
+                                mythic_unlocked_at: updated.mythic_unlocked_at,
+                              }
+                            : p,
+                        ),
+                      }
+                    : prev,
+                )
+              }}
+            />
+          )}
+
+          {/* IGDB & HLTB catalog strip — balanced 4-up grid */}
+          <section aria-label="IGDB & HLTB" className="mb-4">
+            <h3 className="text-xs font-medium uppercase tracking-wide text-text-muted mb-2">
+              IGDB &amp; HLTB
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+              {/* An MMO or co-op-only game has no "Main Story" at all on HLTB;
+                  its real time sits under hltb_coop instead. Swaps the label
+                  rather than adding a 5th box. */}
+              <StatBox
+                icon={Gamepad2}
+                label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
+                value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
+                color="green"
+                loading={detailsPending}
+              />
+              <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" loading={detailsPending} />
+              <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} loading={detailsPending} />
+              <StatBox
+                icon={Star}
+                label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
+                value={igdbRating ? formatRating(igdbRating.value) : "—"}
+                color="warning"
+                loading={detailsPending}
+              />
+            </div>
+            {detailsNotice && (
+              <div className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted" role="status">
+                <p>
+                  {detailsNotice === "gave_up"
+                    ? "We couldn't load details for this game after several tries."
+                    : "Details for this game are taking longer than usual. The app keeps trying in the background."}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRetryDetails}
+                  disabled={retryingDetails}
+                  className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className={cn("h-3 w-3", retryingDetails && "animate-spin")} aria-hidden="true" />
+                  Try again
+                </button>
+              </div>
+            )}
+            {hltbNoTimes && (
+              <div className="-mt-2 mb-4">
+                <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">
+                  {game.hltb_listed_no_data
+                    ? "Listed on HowLongToBeat, but no completion times submitted yet."
+                    : "Not found on HowLongToBeat."}
+                  <button
+                    type="button"
+                    onClick={handleRecheckHltb}
+                    disabled={recheckingHltb}
+                    className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
+                    {recheckingHltb ? "Rechecking…" : "Recheck"}
+                  </button>
+                  {!game.hltb_listed_no_data && !showHltbLinkInput && (
+                    <button
+                      type="button"
+                      onClick={() => setShowHltbLinkInput(true)}
+                      className="text-text-muted underline decoration-dotted hover:text-text-secondary"
+                    >
+                      Paste a link instead
+                    </button>
+                  )}
+                </p>
+                {showHltbLinkInput && (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={hltbLinkInput}
+                      onChange={(e) => setHltbLinkInput(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
+                      placeholder="https://howlongtobeat.com/game/..."
+                      className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleManualHltbMatch}
+                      disabled={submittingHltbLink || !hltbLinkInput.trim()}
+                      className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {submittingHltbLink ? "Matching…" : "Match"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setShowHltbLinkInput(false); setHltbLinkInput("") }}
+                      className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {igdbNoRating && (
+              <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
+                No IGDB rating available.
+                <button
+                  type="button"
+                  onClick={handleRecheckIgdb}
+                  disabled={recheckingIgdb}
+                  className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
+                  {recheckingIgdb ? "Rechecking…" : "Recheck match"}
+                </button>
+              </p>
+            )}
+          </section>
+
+          {/* Synopsis */}
           {game.description && (
-            <p className="mb-4 text-sm text-text-secondary leading-relaxed">
-              {game.description}
-            </p>
-          )}
-
-          {/* Themes */}
-          {game.themes && game.themes.length > 0 && (
             <div className="mb-4">
-              <div className="flex items-center gap-2 mb-2">
-                <Map className="h-4 w-4 text-text-muted" />
-                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Themes</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {game.themes.map((theme) => (
-                  <Badge key={theme} variant="outline" className="text-xs">
-                    {theme}
-                  </Badge>
-                ))}
-              </div>
+              <p
+                className={cn(
+                  "text-sm text-text-secondary leading-relaxed",
+                  isLongDescription && !showFullDescription && "line-clamp-4"
+                )}
+              >
+                {game.description}
+              </p>
+              {isLongDescription && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullDescription((prev) => !prev)}
+                  className="mt-1 rounded text-xs text-catalog-400 hover:text-catalog-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400"
+                >
+                  {showFullDescription ? "Show less" : "Show more"}
+                </button>
+              )}
             </div>
           )}
 
-          {/* Game Modes */}
-          {game.game_modes && game.game_modes.length > 0 && (
-            <div className="mb-4">
-              <div className="flex items-center gap-2 mb-2">
-                <Monitor className="h-4 w-4 text-text-muted" />
-                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Game Modes</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {game.game_modes.map((mode) => (
-                  <Badge key={mode} variant="outline" className="text-xs">
-                    {mode}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Perspectives */}
-          {game.player_perspectives && game.player_perspectives.length > 0 && (
-            <div className="mb-4">
-              <div className="flex items-center gap-2 mb-2">
-                <Users className="h-4 w-4 text-text-muted" />
-                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Perspectives</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {game.player_perspectives.map((perspective) => (
-                  <Badge key={perspective} variant="outline" className="text-xs">
-                    {perspective}
-                  </Badge>
-                ))}
-              </div>
+          {/* Compact 2-column Metadata Grid */}
+          {hasMetadataGrid && (
+            <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-bg-border/70 bg-bg-elevated/30 p-3.5">
+              {game.developer && (
+                <MetadataField icon={Building2} label="Developer">
+                  <span className="text-sm text-text-primary">{game.developer}</span>
+                </MetadataField>
+              )}
+              {game.release_year && (
+                <MetadataField icon={Calendar} label="Year">
+                  <span className="text-sm text-text-primary">{game.release_year}</span>
+                </MetadataField>
+              )}
+              {availableOn.length > 0 && (
+                <MetadataField icon={Joystick} label="Available On" className="sm:col-span-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isPlatformExclusiveGame ? (
+                      <Badge variant="secondary" className="text-xs font-medium" title={`Only released on ${availableOn[0]}`}>
+                        {availableOn[0]} Exclusive
+                      </Badge>
+                    ) : (
+                      <>
+                        {visiblePlatforms.map((platform) => (
+                          <Badge key={platform} variant="outline" className="text-xs" title={`Available on ${platform}`}>
+                            {platform}
+                          </Badge>
+                        ))}
+                        {hiddenPlatformCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllPlatforms((prev) => !prev)}
+                            className="rounded-full border border-dashed border-bg-border px-2.5 py-0.5 text-xs text-text-muted hover:border-catalog-400/50 hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400"
+                          >
+                            {showAllPlatforms ? "Show less" : `+${hiddenPlatformCount} more`}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </MetadataField>
+              )}
+              {game.themes && game.themes.length > 0 && (
+                <MetadataField icon={Map} label="Themes">
+                  <div className="flex flex-wrap gap-1.5">
+                    {game.themes.map((theme) => (
+                      <Badge key={theme} variant="outline" className="text-xs">
+                        {theme}
+                      </Badge>
+                    ))}
+                  </div>
+                </MetadataField>
+              )}
+              {game.game_modes && game.game_modes.length > 0 && (
+                <MetadataField icon={Monitor} label="Game Modes">
+                  <div className="flex flex-wrap gap-1.5">
+                    {game.game_modes.map((mode) => (
+                      <Badge key={mode} variant="outline" className="text-xs">
+                        {mode}
+                      </Badge>
+                    ))}
+                  </div>
+                </MetadataField>
+              )}
+              {game.player_perspectives && game.player_perspectives.length > 0 && (
+                <MetadataField icon={Users} label="Perspectives">
+                  <div className="flex flex-wrap gap-1.5">
+                    {game.player_perspectives.map((perspective) => (
+                      <Badge key={perspective} variant="outline" className="text-xs">
+                        {perspective}
+                      </Badge>
+                    ))}
+                  </div>
+                </MetadataField>
+              )}
             </div>
           )}
 
@@ -1458,190 +1650,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             </div>
           )}
 
-          {/* Status selector - owned games only */}
-          {inLibrary && (
-            <div className="mb-4">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-text-muted font-medium uppercase tracking-wide">Status</span>
-                {statusLocked && (
-                  <button
-                    onClick={handleResetStatus}
-                    className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors"
-                    title="Reset to auto-detected"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Reset to auto
-                  </button>
-                )}
-              </div>
-            <div className="flex flex-wrap gap-1.5">
-              {STATUS_CONFIG.map(({ value, label, modalClass }) => {
-                const isSelected = localStatus === value
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => handleStatusClick(value)}
-                    className={cn(
-                      "rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-300 relative focus:outline-none",
-                      isSelected
-                        ? cn(modalClass, "border border-current/60 ring-2 ring-offset-2 ring-offset-bg-card ring-current/70 shadow-lg")
-                        : "text-text-muted border border-transparent bg-bg-elevated/20 hover:bg-bg-elevated hover:text-text-primary hover:border-transparent hover:shadow-lg"
-                    )}
-                  >
-                    {label}
-                  </button>
-                )
-              })}
-            </div>
-            {userGame?.auto_pause_skipped_no_date && !statusLocked && localStatus === "playing" && (
-              <p className="mt-2 flex items-center gap-1.5 text-xs text-warning-300">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-400" aria-hidden="true" />
-                <span>
-                  No last-played date on record, so auto-pause skipped this game. Choose a status
-                  above to set it manually.
-                </span>
-              </p>
-            )}
-            </div>
-          )}
-
-          {/* Rating + actions - owned games only */}
-          {inLibrary && (
-            <div className="space-y-3 border-t border-bg-border pt-4">
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Star rating — highlights full sequence up to hovered/selected position */}
-                <div
-                  className="flex items-center gap-0.5"
-                  onMouseLeave={() => setHoverRating(0)}
-                >
-                  {[...Array(10)].map((_, i) => (
-                    <button
-                      key={i}
-                      onClick={() => setLocalRating(i + 1 === localRating ? 0 : i + 1)}
-                      onMouseEnter={() => setHoverRating(i + 1)}
-                      className={cn(
-                        "h-5 w-5 text-sm transition-colors",
-                        i < (hoverRating || localRating) ? "text-warning-400" : "text-text-muted hover:text-warning-600"
-                      )}
-                    >
-                      ★
-                    </button>
-                  ))}
-                  {localRating > 0 && (
-                    <span className="ml-1 text-xs text-text-muted">{localRating}/10</span>
-                  )}
-                </div>
-
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {/* Favorite toggle */}
-                  <button
-                    onClick={() => setLocalFavorite(!localFavorite)}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
-                      localFavorite
-                        ? "text-warning-400 border-warning-500/30 bg-warning-500/10 hover:bg-warning-500/20"
-                        : "text-text-muted border-bg-border hover:text-warning-400 hover:border-warning-500/30 hover:bg-warning-500/10"
-                    )}
-                    title={localFavorite ? "Remove from favorites" : "Mark as favorite"}
-                  >
-                    <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-warning-400")} />
-                    {localFavorite ? "Favorited" : "Favorite"}
-                  </button>
-
-                  {/* Trophy Hunt toggle */}
-                  <button
-                    type="button"
-                    aria-pressed={localTrophyHunting}
-                    onClick={() => {
-                      const next = !localTrophyHunting
-                      setLocalTrophyHunting(next)
-                      if (next && localTrophyHuntGoal !== "base" && localTrophyHuntGoal !== "full") {
-                        setLocalTrophyHuntGoal("full")
-                      }
-                    }}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-card",
-                      localTrophyHunting
-                        ? "text-warning-300 border-warning-500/40 bg-warning-500/15 hover:bg-warning-500/20"
-                        : "text-text-muted border-bg-border hover:text-warning-300 hover:border-warning-500/30 hover:bg-warning-500/10"
-                    )}
-                    title={localTrophyHunting ? "Turn off Trophy Hunt" : "Pin to Active Trophy Hunts"}
-                  >
-                    <Target className="h-3.5 w-3.5" aria-hidden="true" />
-                    Trophy Hunt
-                  </button>
-
-                  <button
-                    onClick={toggleHidden}
-                    disabled={saving}
-                    className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-text-secondary hover:bg-bg-elevated transition-colors border border-bg-border"
-                    title={userGame.hidden ? "Show in library" : "Hide from library"}
-                  >
-                    {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                    {userGame.hidden ? "Unhide" : "Hide"}
-                  </button>
-                  <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
-                    {fieldsSaveState === "saving" && (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Saving…
-                      </>
-                    )}
-                    {fieldsSaveState === "saved" && (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-green-400" />
-                        Saved
-                      </>
-                    )}
-                    {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
-                  </div>
-                </div>
-              </div>
-
-              {localTrophyHunting && (
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <span className="text-xs text-text-muted">Hunt goal:</span>
-                  <div
-                    role="group"
-                    aria-label="Trophy Hunt goal"
-                    className="inline-flex items-center gap-1 rounded-lg border border-warning-500/25 bg-bg-elevated p-0.5"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={localTrophyHuntGoal === "base"}
-                      onClick={() => setLocalTrophyHuntGoal("base")}
-                      className={cn(
-                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400",
-                        localTrophyHuntGoal === "base"
-                          ? "bg-warning-500/20 text-warning-300"
-                          : "text-text-muted hover:text-text-primary"
-                      )}
-                    >
-                      Base Game
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={localTrophyHuntGoal === "full"}
-                      onClick={() => setLocalTrophyHuntGoal("full")}
-                      className={cn(
-                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400",
-                        localTrophyHuntGoal === "full"
-                          ? "bg-warning-500/20 text-warning-300"
-                          : "text-text-muted hover:text-text-primary"
-                      )}
-                    >
-                      Full 100%
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Review — owned games only, below the rating */}
+          {/* Review — owned games only */}
           {inLibrary && game && (
-            <div className="pt-4">
+            <div className="border-t border-bg-border pt-4">
               <ReviewForm gameId={game.id} gameName={game.name} />
             </div>
           )}
@@ -1690,6 +1701,28 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       onConfirm={confirmRemoveSource}
     />
     </>
+  )
+}
+
+function MetadataField({
+  icon: Icon,
+  label,
+  className,
+  children,
+}: {
+  icon: React.ElementType
+  label: string
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-text-muted mb-1.5">
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>{label}</span>
+      </div>
+      {children}
+    </div>
   )
 }
 

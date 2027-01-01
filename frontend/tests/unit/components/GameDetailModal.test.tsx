@@ -26,7 +26,9 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
-  DialogDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>,
+  DialogDescription: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+    <p className={className}>{children}</p>
+  ),
 }))
 
 vi.mock("@/lib/api", async () => {
@@ -2855,6 +2857,98 @@ describe("GameDetailModal", () => {
         })
         expect(onLibraryChanged).toHaveBeenCalledTimes(1)
       })
+    })
+  })
+
+  describe("Layout and catalog separation", () => {
+    it("renders a single sr-only dialog description", () => {
+      renderModal(makeUserGame())
+      const descriptions = screen.getAllByText(/Library details for Dota 2:/i)
+      expect(descriptions).toHaveLength(1)
+      expect(descriptions[0]).toHaveClass("sr-only")
+    })
+
+    it("renders a balanced 4-up IGDB & HLTB catalog strip with no orphan Playtime box", () => {
+      renderModal(
+        makeUserGame({
+          playtime_minutes: 7272,
+          game: {
+            ...makeUserGame().game,
+            hltb_main: 12,
+            hltb_extra: 25,
+            hltb_completionist: 40,
+            igdb_rating: 88,
+            igdb_rating_count: 100,
+          },
+        })
+      )
+      const catalogSection = screen.getByRole("region", { name: "IGDB & HLTB" })
+      expect(catalogSection).toBeInTheDocument()
+      expect(catalogSection).toHaveTextContent("Main Story")
+      expect(catalogSection).toHaveTextContent("Main + Extra")
+      expect(catalogSection).toHaveTextContent("Completionist")
+      expect(catalogSection).toHaveTextContent("IGDB")
+      expect(catalogSection).not.toHaveTextContent("played")
+
+      const grid = catalogSection.querySelector(".sm\\:grid-cols-4")
+      expect(grid?.children).toHaveLength(4)
+    })
+
+    it("places the Your game action bar above IGDB & HLTB for owned games and hides it when unowned", () => {
+      const { unmount } = renderModal(makeUserGame({ playtime_minutes: 7272 }))
+      const yourGameSection = screen.getByRole("region", { name: "Your game" })
+      const catalogSection = screen.getByRole("region", { name: "IGDB & HLTB" })
+      expect(yourGameSection).toHaveTextContent("121h 12m played")
+      expect(
+        yourGameSection.compareDocumentPosition(catalogSection) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      unmount()
+
+      renderModal(makeUserGame({ in_library: false, sources: [] }))
+      expect(screen.queryByRole("region", { name: "Your game" })).not.toBeInTheDocument()
+      expect(screen.getByRole("region", { name: "IGDB & HLTB" })).toBeInTheDocument()
+    })
+
+    it("caps Available On at 6 platforms with a +N more toggle", async () => {
+      const platforms = [
+        "PC (Microsoft Windows)",
+        "PlayStation 5",
+        "PlayStation 4",
+        "Xbox Series X|S",
+        "Xbox One",
+        "Nintendo Switch",
+        "Linux",
+        "Mac",
+      ]
+      renderModal(makeUserGame({ game: { ...makeUserGame().game, igdb_platforms: platforms } }))
+
+      expect(screen.getByTitle("Available on PC (Microsoft Windows)")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Nintendo Switch")).toBeInTheDocument()
+      expect(screen.queryByTitle("Available on Linux")).not.toBeInTheDocument()
+      expect(screen.queryByTitle("Available on Mac")).not.toBeInTheDocument()
+
+      const expandBtn = screen.getByRole("button", { name: "+2 more" })
+      await userEvent.click(expandBtn)
+
+      expect(screen.getByTitle("Available on Linux")).toBeInTheDocument()
+      expect(screen.getByTitle("Available on Mac")).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole("button", { name: "Show less" }))
+      expect(screen.queryByTitle("Available on Linux")).not.toBeInTheDocument()
+    })
+
+    it("truncates long synopses with a Show more / Show less toggle", async () => {
+      const longDescription = "A ".repeat(200).trim()
+      renderModal(makeUserGame({ game: { ...makeUserGame().game, description: longDescription } }))
+
+      const paragraph = screen.getByText(longDescription)
+      expect(paragraph).toHaveClass("line-clamp-4")
+
+      await userEvent.click(screen.getByRole("button", { name: "Show more" }))
+      expect(paragraph).not.toHaveClass("line-clamp-4")
+
+      await userEvent.click(screen.getByRole("button", { name: "Show less" }))
+      expect(paragraph).toHaveClass("line-clamp-4")
     })
   })
 })
