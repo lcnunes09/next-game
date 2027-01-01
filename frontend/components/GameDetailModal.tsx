@@ -2,7 +2,7 @@
 
 import { CoverImage } from "@/components/cards/CoverImage"
 import { useState, useEffect, useRef } from "react"
-import { AlertTriangle, Clock, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick } from "lucide-react"
+import { AlertTriangle, Clock, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick, Target } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -17,7 +17,7 @@ import { cn, formatPlaytime, formatHltb, formatRating, formatLocalDate, genreCol
 import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
-import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus, MergeHistoryEntry, GameAchievementsDetailResponse } from "@/types"
+import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus, TrophyHuntGoal, MergeHistoryEntry, GameAchievementsDetailResponse } from "@/types"
 import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef, getRecentMerges, undoLibraryMerge, extractUndoErrorMessage, getGameAchievements } from "@/lib/api"
 import { toast } from "sonner"
 
@@ -77,6 +77,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [statusLocked, setStatusLocked] = useState(userGame?.status_locked ?? false)
   const [localRating, setLocalRating] = useState(userGame?.personal_rating ?? 0)
   const [localFavorite, setLocalFavorite] = useState(userGame?.is_favorite ?? false)
+  const [localTrophyHunting, setLocalTrophyHunting] = useState(userGame?.trophy_hunting ?? false)
+  const [localTrophyHuntGoal, setLocalTrophyHuntGoal] = useState<TrophyHuntGoal>(userGame?.trophy_hunt_goal ?? "full")
   const [localSources, setLocalSources] = useState<UserGameSource[]>(userGame?.sources ?? [])
   const [togglingSourceId, setTogglingSourceId] = useState<number | null>(null)
   const [removingSourceId, setRemovingSourceId] = useState<number | null>(null)
@@ -107,17 +109,36 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // unmount-flush effect, which must read the latest values without being
   // re-armed on every keystroke/click the way including them in its own
   // deps would cause.
-  type TrackedFields = { status: GameStatus; statusLocked: boolean; rating: number; favorite: boolean }
+  type TrackedFields = {
+    status: GameStatus
+    statusLocked: boolean
+    rating: number
+    favorite: boolean
+    trophyHunting: boolean
+    trophyHuntGoal: TrophyHuntGoal | null
+  }
+  const initialGoal: TrophyHuntGoal | null = userGame?.trophy_hunting
+    ? (userGame?.trophy_hunt_goal ?? "full")
+    : null
   const lastSavedFieldsRef = useRef<TrackedFields>({
     status: userGame?.status ?? "backlog",
     statusLocked: userGame?.status_locked ?? false,
     rating: userGame?.personal_rating ?? 0,
     favorite: userGame?.is_favorite ?? false,
+    trophyHunting: userGame?.trophy_hunting ?? false,
+    trophyHuntGoal: initialGoal,
   })
   const latestFieldsRef = useRef<TrackedFields>(lastSavedFieldsRef.current)
   useEffect(() => {
-    latestFieldsRef.current = { status: localStatus, statusLocked, rating: localRating, favorite: localFavorite }
-  }, [localStatus, statusLocked, localRating, localFavorite])
+    latestFieldsRef.current = {
+      status: localStatus,
+      statusLocked,
+      rating: localRating,
+      favorite: localFavorite,
+      trophyHunting: localTrophyHunting,
+      trophyHuntGoal: localTrophyHunting ? localTrophyHuntGoal : null,
+    }
+  }, [localStatus, statusLocked, localRating, localFavorite, localTrophyHunting, localTrophyHuntGoal])
 
   // Merges a partial game update into local state and, for a library game,
   // into the parent's list too. The second half is not optional: the
@@ -145,6 +166,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setStatusLocked(userGame.status_locked)
       setLocalRating(userGame.personal_rating ?? 0)
       setLocalFavorite(userGame.is_favorite)
+      setLocalTrophyHunting(userGame.trophy_hunting ?? false)
+      setLocalTrophyHuntGoal(userGame.trophy_hunt_goal ?? "full")
       setLocalSources(userGame.sources ?? [])
       setHoverRating(0)
       setShowRarityInfo(false)
@@ -157,6 +180,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
         statusLocked: userGame.status_locked,
         rating: userGame.personal_rating ?? 0,
         favorite: userGame.is_favorite,
+        trophyHunting: userGame.trophy_hunting ?? false,
+        trophyHuntGoal: userGame.trophy_hunting ? (userGame.trophy_hunt_goal ?? "full") : null,
       }
       setFieldsSaveState("idle")
     } else if (gameOnly && open) {
@@ -317,33 +342,44 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   // request instead of one per field.
   const AUTOSAVE_FIELDS_DELAY_MS = 500
 
+  // Build a PATCH payload containing only the fields that actually changed
+  // so toggling Trophy Hunt (or switching its goal) never sends status or
+  // status_locked and cannot trigger auto-status recomputation on the server.
+  function buildFieldsPatch(fields: TrackedFields, prev: TrackedFields) {
+    const patch: Parameters<typeof updateUserGame>[1] = {}
+    if (fields.status !== prev.status || fields.statusLocked !== prev.statusLocked) {
+      patch.status = fields.status
+      patch.status_locked = fields.statusLocked
+    }
+    if (fields.rating !== prev.rating) {
+      // 0 means "deselected" in this UI's star picker — sent as an explicit
+      // null so the backend clears the rating.
+      patch.personal_rating = fields.rating || null
+    }
+    if (fields.favorite !== prev.favorite) patch.is_favorite = fields.favorite
+    if (
+      fields.trophyHunting !== prev.trophyHunting ||
+      fields.trophyHuntGoal !== prev.trophyHuntGoal
+    ) {
+      patch.trophy_hunting = fields.trophyHunting
+      patch.trophy_hunt_goal = fields.trophyHunting ? (fields.trophyHuntGoal ?? "full") : null
+    }
+    return patch
+  }
+
   async function saveFields(fields: TrackedFields) {
     if (!userGame || !game) return
-    const { status, statusLocked: locked, rating, favorite } = fields
-    if (
-      status === lastSavedFieldsRef.current.status &&
-      locked === lastSavedFieldsRef.current.statusLocked &&
-      rating === lastSavedFieldsRef.current.rating &&
-      favorite === lastSavedFieldsRef.current.favorite
-    ) return
+    const patch = buildFieldsPatch(fields, lastSavedFieldsRef.current)
+    if (Object.keys(patch).length === 0) return
 
     setFieldsSaveState("saving")
     try {
-      const updated = await updateUserGame(game.id, {
-        status,
-        // Without this, a save always locked the status server-side — even
-        // right after "Reset to auto," which set statusLocked to false
-        // locally but never told the backend, so the next save silently
-        // re-locked it to the client's guessed status instead of resetting.
-        status_locked: locked,
-        // 0 means "deselected" in this UI's star picker — sent as an
-        // explicit null so the backend clears the rating, not `undefined`,
-        // which JSON.stringify would drop entirely and never reach it.
-        personal_rating: rating || null,
-        is_favorite: favorite,
-      })
+      const updated = await updateUserGame(game.id, patch)
       lastSavedFieldsRef.current = fields
       onUpdate?.(updated)
+      if ("trophy_hunting" in patch || "trophy_hunt_goal" in patch) {
+        onLibraryChanged?.()
+      }
       setFieldsSaveState("saved")
     } catch {
       toast.error("Failed to save changes")
@@ -355,11 +391,18 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     // Skips the initial mount/re-sync — those values are already what's
     // persisted (see lastSavedFieldsRef's reset in the re-sync effect).
     const timer = setTimeout(() => {
-      saveFields({ status: localStatus, statusLocked, rating: localRating, favorite: localFavorite })
+      saveFields({
+        status: localStatus,
+        statusLocked,
+        rating: localRating,
+        favorite: localFavorite,
+        trophyHunting: localTrophyHunting,
+        trophyHuntGoal: localTrophyHunting ? localTrophyHuntGoal : null,
+      })
     }, AUTOSAVE_FIELDS_DELAY_MS)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localStatus, statusLocked, localRating, localFavorite])
+  }, [localStatus, statusLocked, localRating, localFavorite, localTrophyHunting, localTrophyHuntGoal])
 
   // Flush a not-yet-debounced change when the modal closes (Radix unmounts
   // DialogContent's children) — closing right after a click must not
@@ -367,19 +410,15 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   useEffect(() => {
     return () => {
       const fields = latestFieldsRef.current
-      if (
-        fields.status === lastSavedFieldsRef.current.status &&
-        fields.statusLocked === lastSavedFieldsRef.current.statusLocked &&
-        fields.rating === lastSavedFieldsRef.current.rating &&
-        fields.favorite === lastSavedFieldsRef.current.favorite
-      ) return
+      const patch = buildFieldsPatch(fields, lastSavedFieldsRef.current)
+      if (Object.keys(patch).length === 0) return
       if (!userGame || !game) return
-      updateUserGame(game.id, {
-        status: fields.status,
-        status_locked: fields.statusLocked,
-        personal_rating: fields.rating || null,
-        is_favorite: fields.favorite,
-      }).catch((error) => console.error("Failed to save changes on close:", error))
+      const touchedHunt = "trophy_hunting" in patch || "trophy_hunt_goal" in patch
+      updateUserGame(game.id, patch)
+        .then(() => {
+          if (touchedHunt) onLibraryChanged?.()
+        })
+        .catch((error) => console.error("Failed to save changes on close:", error))
     }
     // Keyed on game.id, not []: this modal is one persistent instance
     // reused across different games (no `key` prop at the call site), so
@@ -1469,71 +1508,134 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
 
           {/* Rating + actions - owned games only */}
           {inLibrary && (
-            <div className="flex items-center gap-2 border-t border-bg-border pt-4">
-            {/* Star rating — highlights full sequence up to hovered/selected position */}
-            <div
-              className="flex items-center gap-0.5"
-              onMouseLeave={() => setHoverRating(0)}
-            >
-              {[...Array(10)].map((_, i) => (
-                <button
-                  key={i}
-                  onClick={() => setLocalRating(i + 1 === localRating ? 0 : i + 1)}
-                  onMouseEnter={() => setHoverRating(i + 1)}
-                  className={cn(
-                    "h-5 w-5 text-sm transition-colors",
-                    i < (hoverRating || localRating) ? "text-warning-400" : "text-text-muted hover:text-warning-600"
-                  )}
+            <div className="space-y-3 border-t border-bg-border pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Star rating — highlights full sequence up to hovered/selected position */}
+                <div
+                  className="flex items-center gap-0.5"
+                  onMouseLeave={() => setHoverRating(0)}
                 >
-                  ★
-                </button>
-              ))}
-              {localRating > 0 && (
-                <span className="ml-1 text-xs text-text-muted">{localRating}/10</span>
-              )}
-            </div>
+                  {[...Array(10)].map((_, i) => (
+                    <button
+                      key={i}
+                      onClick={() => setLocalRating(i + 1 === localRating ? 0 : i + 1)}
+                      onMouseEnter={() => setHoverRating(i + 1)}
+                      className={cn(
+                        "h-5 w-5 text-sm transition-colors",
+                        i < (hoverRating || localRating) ? "text-warning-400" : "text-text-muted hover:text-warning-600"
+                      )}
+                    >
+                      ★
+                    </button>
+                  ))}
+                  {localRating > 0 && (
+                    <span className="ml-1 text-xs text-text-muted">{localRating}/10</span>
+                  )}
+                </div>
 
-            <div className="ml-auto flex items-center gap-2">
-              {/* Favorite toggle */}
-              <button
-                onClick={() => setLocalFavorite(!localFavorite)}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
-                  localFavorite
-                    ? "text-warning-400 border-warning-500/30 bg-warning-500/10 hover:bg-warning-500/20"
-                    : "text-text-muted border-bg-border hover:text-warning-400 hover:border-warning-500/30 hover:bg-warning-500/10"
-                )}
-                title={localFavorite ? "Remove from favorites" : "Mark as favorite"}
-              >
-                <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-warning-400")} />
-                {localFavorite ? "Favorited" : "Favorite"}
-              </button>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {/* Favorite toggle */}
+                  <button
+                    onClick={() => setLocalFavorite(!localFavorite)}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
+                      localFavorite
+                        ? "text-warning-400 border-warning-500/30 bg-warning-500/10 hover:bg-warning-500/20"
+                        : "text-text-muted border-bg-border hover:text-warning-400 hover:border-warning-500/30 hover:bg-warning-500/10"
+                    )}
+                    title={localFavorite ? "Remove from favorites" : "Mark as favorite"}
+                  >
+                    <Star className={cn("h-3.5 w-3.5", localFavorite && "fill-warning-400")} />
+                    {localFavorite ? "Favorited" : "Favorite"}
+                  </button>
 
-              <button
-                onClick={toggleHidden}
-                disabled={saving}
-                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-text-secondary hover:bg-bg-elevated transition-colors border border-bg-border"
-                title={userGame.hidden ? "Show in library" : "Hide from library"}
-              >
-                {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                {userGame.hidden ? "Unhide" : "Hide"}
-              </button>
-              <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
-                {fieldsSaveState === "saving" && (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Saving…
-                  </>
-                )}
-                {fieldsSaveState === "saved" && (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-green-400" />
-                    Saved
-                  </>
-                )}
-                {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
+                  {/* Trophy Hunt toggle */}
+                  <button
+                    type="button"
+                    aria-pressed={localTrophyHunting}
+                    onClick={() => {
+                      const next = !localTrophyHunting
+                      setLocalTrophyHunting(next)
+                      if (next && localTrophyHuntGoal !== "base" && localTrophyHuntGoal !== "full") {
+                        setLocalTrophyHuntGoal("full")
+                      }
+                    }}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-card",
+                      localTrophyHunting
+                        ? "text-warning-300 border-warning-500/40 bg-warning-500/15 hover:bg-warning-500/20"
+                        : "text-text-muted border-bg-border hover:text-warning-300 hover:border-warning-500/30 hover:bg-warning-500/10"
+                    )}
+                    title={localTrophyHunting ? "Turn off Trophy Hunt" : "Pin to Active Trophy Hunts"}
+                  >
+                    <Target className="h-3.5 w-3.5" aria-hidden="true" />
+                    Trophy Hunt
+                  </button>
+
+                  <button
+                    onClick={toggleHidden}
+                    disabled={saving}
+                    className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-text-secondary hover:bg-bg-elevated transition-colors border border-bg-border"
+                    title={userGame.hidden ? "Show in library" : "Hide from library"}
+                  >
+                    {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    {userGame.hidden ? "Unhide" : "Hide"}
+                  </button>
+                  <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
+                    {fieldsSaveState === "saving" && (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Saving…
+                      </>
+                    )}
+                    {fieldsSaveState === "saved" && (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-green-400" />
+                        Saved
+                      </>
+                    )}
+                    {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
+                  </div>
+                </div>
               </div>
-            </div>
+
+              {localTrophyHunting && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <span className="text-xs text-text-muted">Hunt goal:</span>
+                  <div
+                    role="group"
+                    aria-label="Trophy Hunt goal"
+                    className="inline-flex items-center gap-1 rounded-lg border border-warning-500/25 bg-bg-elevated p-0.5"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={localTrophyHuntGoal === "base"}
+                      onClick={() => setLocalTrophyHuntGoal("base")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400",
+                        localTrophyHuntGoal === "base"
+                          ? "bg-warning-500/20 text-warning-300"
+                          : "text-text-muted hover:text-text-primary"
+                      )}
+                    >
+                      Base Game
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={localTrophyHuntGoal === "full"}
+                      onClick={() => setLocalTrophyHuntGoal("full")}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400",
+                        localTrophyHuntGoal === "full"
+                          ? "bg-warning-500/20 text-warning-300"
+                          : "text-text-muted hover:text-text-primary"
+                      )}
+                    >
+                      Full 100%
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

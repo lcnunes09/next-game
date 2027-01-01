@@ -21,6 +21,7 @@ const defaultFilters: FilterState = {
   status: "",
   sort_by: "last_played",
   favorites_only: false,
+  trophy_hunt_only: false,
   platform: "",
 }
 
@@ -251,6 +252,47 @@ describe("FilterBar", () => {
       )
       expect(screen.queryByRole("button", { name: /Actively Playing/i })).not.toBeInTheDocument()
       expect(screen.getByRole("button", { name: "Playing" })).toBeInTheDocument()
+    })
+  })
+
+  describe("Trophy Hunt filter pill", () => {
+    it("renders Trophy Hunt pill beside Favorites with count and toggles trophy_hunt_only", async () => {
+      const user = userEvent.setup()
+      const onChange = vi.fn()
+      render(
+        <FilterBar
+          filters={defaultFilters}
+          onChange={onChange}
+          totalCount={42}
+          trophyHuntCount={3}
+        />,
+      )
+      const favBtn = screen.getByRole("button", { name: /Favorites/i })
+      const huntBtn = screen.getByRole("button", { name: /Trophy Hunt/i })
+      expect(huntBtn).toHaveTextContent("3")
+      expect(huntBtn).toHaveAttribute("aria-pressed", "false")
+      expect(favBtn.compareDocumentPosition(huntBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+      await user.click(huntBtn)
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ trophy_hunt_only: true, status: "" }),
+      )
+    })
+
+    it("hides status tabs and marks aria-pressed when trophy_hunt_only is active", () => {
+      render(
+        <FilterBar
+          filters={{ ...defaultFilters, trophy_hunt_only: true }}
+          onChange={vi.fn()}
+          totalCount={3}
+          trophyHuntCount={3}
+        />,
+      )
+      expect(screen.getByRole("button", { name: /Trophy Hunt/i })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      )
+      expect(screen.queryByText("Backlog")).not.toBeInTheDocument()
     })
   })
 })

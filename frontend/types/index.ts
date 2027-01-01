@@ -60,6 +60,7 @@ export interface IgdbSearchResult {
 }
 
 export type GameStatus = "backlog" | "playing" | "played" | "paused" | "abandoned" | "catalog"
+export type TrophyHuntGoal = "base" | "full"
 export type LibraryStatusFilter = GameStatus | "active" | ""
 export type SortBy = "playtime" | "name" | "rating" | "last_played"
 
@@ -73,6 +74,8 @@ export interface UserGame {
   status: GameStatus
   status_locked: boolean
   is_favorite: boolean
+  trophy_hunting?: boolean
+  trophy_hunt_goal?: TrophyHuntGoal | null
   hidden: boolean
   personal_rating: number | null
   notes: string | null
@@ -845,10 +848,31 @@ export interface AchievementGameCardData {
   latest_unlocked_at: string | null
 }
 
+export interface ActiveTrophyHunt {
+  game_id: number
+  user_game_id: number
+  name: string
+  steam_appid: number | null
+  header_image: string | null
+  igdb_cover_url: string | null
+  platform: HubPlatform
+  console_platform: string | null
+  trophy_hunt_goal: TrophyHuntGoal
+  achievements_unlocked: number
+  achievements_total: number
+  remaining_count: number
+  completion_pct: number
+  base_unlocked: number
+  base_total: number
+  dlc_unlocked: number
+  dlc_total: number
+}
+
 export interface AchievementsHubResponse {
   active_platform: HubPlatform | null
   summaries: AchievementSummaries
   highlights: AchievementHighlights
+  active_hunts: ActiveTrophyHunt[]
   games: AchievementGameCardData[]
   total_games: number
   page: number

@@ -45,6 +45,7 @@ const DEFAULT_FILTERS: FilterState = {
   status: "",
   sort_by: "last_played",
   favorites_only: false,
+  trophy_hunt_only: false,
   platform: "",
 }
 
@@ -224,6 +225,11 @@ export default function LibraryPage() {
     [allGames]
   )
 
+  const trophyHuntCount = useMemo(
+    () => allGames.filter((g) => Boolean(g.trophy_hunting)).length,
+    [allGames]
+  )
+
   const undatedPlayingGames = useMemo(
     () => allGames.filter((g) => Boolean(g.auto_pause_skipped_no_date)),
     [allGames]
@@ -253,7 +259,9 @@ export default function LibraryPage() {
       : allGames
     const afterFavorites = filters.favorites_only
       ? baseGames.filter((g) => g.is_favorite)
-      : baseGames
+      : filters.trophy_hunt_only
+        ? baseGames.filter((g) => Boolean(g.trophy_hunting))
+        : baseGames
     const afterStatus =
       filters.status === "active"
         ? afterFavorites.filter((g) => Boolean(g.active))
@@ -687,6 +695,7 @@ export default function LibraryPage() {
               totalCount={visibleGames.length}
               visibleStatuses={visibleStatuses.length > 0 ? visibleStatuses : undefined}
               activeCount={activeGames.length}
+              trophyHuntCount={trophyHuntCount}
               availablePlatforms={platformChoices}
             />
 
@@ -728,7 +737,7 @@ export default function LibraryPage() {
                   icon={Gamepad2}
                   title="No games found"
                   description={
-                    filters.search || filters.status
+                    filters.search || filters.status || filters.trophy_hunt_only || filters.favorites_only
                       ? "Try adjusting your filters."
                       : "Your library is empty. Click Sync Steam to import it."
                   }
