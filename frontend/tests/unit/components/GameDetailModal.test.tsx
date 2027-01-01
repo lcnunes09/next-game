@@ -134,6 +134,12 @@ function renderModal(userGame: UserGame | null, open = true) {
 }
 
 describe("GameDetailModal", () => {
+  function selectTab(name: "My Progress" | "About" | "Review") {
+    const tab = screen.getByRole("tab", { name: new RegExp(`^${name}`, "i") })
+    fireEvent.mouseDown(tab, { button: 0, ctrlKey: false })
+    fireEvent.click(tab)
+  }
+
   beforeEach(async () => {
     vi.resetAllMocks()
     // resetAllMocks wipes the module-level default set in vi.mock above —
@@ -276,6 +282,7 @@ describe("GameDetailModal", () => {
         game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)", "PlayStation 5", "Xbox Series X|S"] },
       })
       renderModal(game)
+      selectTab("About")
       expect(screen.getByText("Available On")).toBeInTheDocument()
       expect(screen.getByTitle("Available on PC (Microsoft Windows)")).toBeInTheDocument()
       expect(screen.getByTitle("Available on PlayStation 5")).toBeInTheDocument()
@@ -287,6 +294,7 @@ describe("GameDetailModal", () => {
         game: { ...makeUserGame().game, igdb_platforms: ["PC (Microsoft Windows)"] },
       })
       renderModal(game)
+      selectTab("About")
       expect(screen.getByText("PC (Microsoft Windows) Exclusive")).toBeInTheDocument()
       expect(screen.queryByTitle("Available on PC (Microsoft Windows)")).not.toBeInTheDocument()
     })
@@ -296,6 +304,7 @@ describe("GameDetailModal", () => {
         game: { ...makeUserGame().game, igdb_platforms: ["PlayStation 4", "PlayStation 5"] },
       })
       renderModal(game)
+      selectTab("About")
       expect(screen.queryByText(/Exclusive/)).not.toBeInTheDocument()
       expect(screen.getByTitle("Available on PlayStation 4")).toBeInTheDocument()
       expect(screen.getByTitle("Available on PlayStation 5")).toBeInTheDocument()
@@ -311,11 +320,13 @@ describe("GameDetailModal", () => {
 
   it("renders game description when present", () => {
     renderModal(makeUserGame())
+    selectTab("About")
     expect(screen.getByText("A great game.")).toBeInTheDocument()
   })
 
   it("shows developer and release year in meta section", () => {
     renderModal(makeUserGame())
+    selectTab("About")
     expect(screen.getByText("Valve")).toBeInTheDocument()
     expect(screen.getByText("2013")).toBeInTheDocument()
   })
@@ -722,6 +733,7 @@ describe("GameDetailModal", () => {
       vi.useFakeTimers()
       await neverAnswering()
       renderModal(pending())
+      selectTab("About")
 
       await act(async () => {
         vi.advanceTimersByTime(19_000)
@@ -746,6 +758,7 @@ describe("GameDetailModal", () => {
       }
       ;(apiFetch as ReturnType<typeof vi.fn>).mockResolvedValue({ game: settled })
       renderModal(pending())
+      selectTab("About")
 
       await act(async () => {
         vi.advanceTimersByTime(30_000)
@@ -757,6 +770,7 @@ describe("GameDetailModal", () => {
       const { apiFetch } = await import("@/lib/api")
       ;(apiFetch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network"))
       renderModal(pending())
+      selectTab("About")
 
       expect(await screen.findByText(/taking longer than usual/i)).toBeInTheDocument()
     })
@@ -775,6 +789,7 @@ describe("GameDetailModal", () => {
           },
         }),
       )
+      selectTab("About")
       expect(screen.getByText(/couldn.t load details for this game/i)).toBeInTheDocument()
       expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument()
     })
@@ -792,6 +807,7 @@ describe("GameDetailModal", () => {
         game: { ...base.game, enrichment_state: "ok" },
       })
       renderModal(pending())
+      selectTab("About")
 
       await user.click(await screen.findByRole("button", { name: /try again/i }))
 
@@ -1061,6 +1077,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
 
       expect(screen.getByText(/not found on howlongtobeat/i)).toBeInTheDocument()
     })
@@ -1075,6 +1092,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
 
       expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
     })
@@ -1091,6 +1109,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
 
       expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
     })
@@ -1112,6 +1131,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
 
       expect(screen.getByText(/listed on howlongtobeat, but no completion times/i)).toBeInTheDocument()
       expect(screen.queryByText(/^not found on howlongtobeat/i)).not.toBeInTheDocument()
@@ -1135,6 +1155,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
 
       expect(screen.getByText("Co-Op")).toBeInTheDocument()
       expect(screen.getByText("56.1h")).toBeInTheDocument()
@@ -1147,6 +1168,7 @@ describe("GameDetailModal", () => {
           game: { ...makeUserGame().game, hltb_main: 20.0, hltb_coop: 56.13 },
         })
       )
+      selectTab("About")
 
       expect(screen.getByText("Main Story")).toBeInTheDocument()
       expect(screen.queryByText("Co-Op")).not.toBeInTheDocument()
@@ -1165,6 +1187,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
 
       expect(screen.queryByText(/not found on howlongtobeat/i)).not.toBeInTheDocument()
       expect(screen.queryByText(/listed on howlongtobeat, but no completion times/i)).not.toBeInTheDocument()
@@ -1189,6 +1212,7 @@ describe("GameDetailModal", () => {
 
     it("shows a Recheck link next to the not-found message", () => {
       renderModal(makeStuckGame())
+      selectTab("About")
       expect(screen.getByRole("button", { name: /recheck/i })).toBeInTheDocument()
     })
 
@@ -1198,6 +1222,7 @@ describe("GameDetailModal", () => {
           game: { ...makeUserGame().game, hltb_enriched_at: null, steam_tags: [] },
         })
       )
+      selectTab("About")
       expect(screen.queryByRole("button", { name: /recheck/i })).not.toBeInTheDocument()
     })
 
@@ -1210,6 +1235,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
 
       await waitFor(() => {
@@ -1231,6 +1257,7 @@ describe("GameDetailModal", () => {
       })
 
       const { onUpdate } = renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
 
       await waitFor(() => {
@@ -1253,6 +1280,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeStuckGame({ game: { ...makeStuckGame().game, name: "Stray" } }))
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
 
       await waitFor(() => {
@@ -1270,6 +1298,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
 
       await waitFor(() => {
@@ -1291,6 +1320,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeStuckGame({ game: { ...makeStuckGame().game, name: "MUDANG: Two Hearts" } }))
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
 
       await waitFor(() => {
@@ -1305,6 +1335,7 @@ describe("GameDetailModal", () => {
       ;(recheckHltb as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck/i }))
 
       await waitFor(() => {
@@ -1332,6 +1363,7 @@ describe("GameDetailModal", () => {
 
     it("shows a 'Paste a link instead' option next to the not-found message", () => {
       renderModal(makeStuckGame())
+      selectTab("About")
       expect(screen.getByRole("button", { name: /paste a link instead/i })).toBeInTheDocument()
     })
 
@@ -1339,11 +1371,13 @@ describe("GameDetailModal", () => {
       // A manual match wouldn't help here — the automatic search already
       // found the right listing, it just has no hours yet.
       renderModal(makeStuckGame({ game: { ...makeStuckGame().game, hltb_listed_no_data: true } }))
+      selectTab("About")
       expect(screen.queryByRole("button", { name: /paste a link instead/i })).not.toBeInTheDocument()
     })
 
     it("reveals a link input when clicked", async () => {
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
       expect(screen.getByPlaceholderText(/howlongtobeat\.com/i)).toBeInTheDocument()
     })
@@ -1359,6 +1393,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
       await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305")
       await userEvent.click(screen.getByRole("button", { name: /^match$/i }))
@@ -1377,6 +1412,7 @@ describe("GameDetailModal", () => {
       })
 
       const { onUpdate } = renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
       await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305")
       await userEvent.click(screen.getByRole("button", { name: /^match$/i }))
@@ -1395,6 +1431,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
       await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305{Enter}")
 
@@ -1409,6 +1446,7 @@ describe("GameDetailModal", () => {
       ;(manualHltbMatch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("bad link"))
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
       await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "not a real link")
       await userEvent.click(screen.getByRole("button", { name: /^match$/i }))
@@ -1422,6 +1460,7 @@ describe("GameDetailModal", () => {
       const { manualHltbMatch } = await import("@/lib/api")
 
       renderModal(makeStuckGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /paste a link instead/i }))
       await userEvent.type(screen.getByPlaceholderText(/howlongtobeat\.com/i), "https://howlongtobeat.com/game/99305")
       await userEvent.click(screen.getByRole("button", { name: /cancel/i }))
@@ -1448,16 +1487,19 @@ describe("GameDetailModal", () => {
 
     it("shows a Recheck match link when IGDB has no rating", () => {
       renderModal(makeUnratedGame())
+      selectTab("About")
       expect(screen.getByRole("button", { name: /recheck match/i })).toBeInTheDocument()
     })
 
     it("does not show the link when IGDB has not been checked yet", () => {
       renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_enriched_at: null } }))
+      selectTab("About")
       expect(screen.queryByRole("button", { name: /recheck match/i })).not.toBeInTheDocument()
     })
 
     it("does not show the link once a rating is present", () => {
       renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_rating: 85 } }))
+      selectTab("About")
       expect(screen.queryByRole("button", { name: /recheck match/i })).not.toBeInTheDocument()
     })
 
@@ -1470,6 +1512,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeUnratedGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
 
       await waitFor(() => {
@@ -1493,6 +1536,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_id: 291150 } }))
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
 
       await waitFor(() => {
@@ -1514,6 +1558,7 @@ describe("GameDetailModal", () => {
       })
 
       const { onUpdate } = renderModal(makeUnratedGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
 
       await waitFor(() => {
@@ -1536,6 +1581,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, name: "Obscure Title" } }))
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
 
       await waitFor(() => {
@@ -1549,6 +1595,7 @@ describe("GameDetailModal", () => {
       ;(recheckIgdb as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("network error"))
 
       renderModal(makeUnratedGame())
+      selectTab("About")
       await userEvent.click(screen.getByRole("button", { name: /recheck match/i }))
 
       await waitFor(() => {
@@ -1561,6 +1608,7 @@ describe("GameDetailModal", () => {
       // a critic ("aggregated") rating well before it accumulates enough
       // IGDB user votes for a community rating — that's not "unrated".
       renderModal(makeUnratedGame({ game: { ...makeUnratedGame().game, igdb_aggregated_rating: 76.6 } }))
+      selectTab("About")
 
       expect(screen.getByText("77/100")).toBeInTheDocument()
       expect(screen.getByText("IGDB Crit.")).toBeInTheDocument()
@@ -2264,6 +2312,7 @@ describe("GameDetailModal", () => {
   describe("Review form", () => {
     it("shows the review form, below the rating, for an owned game", async () => {
       renderModal(makeUserGame())
+      selectTab("Review")
 
       await waitFor(() => {
         expect(screen.getByText(/Review for Dota 2/i)).toBeInTheDocument()
@@ -2280,6 +2329,7 @@ describe("GameDetailModal", () => {
       })
 
       renderModal(makeUserGame())
+      selectTab("Review")
 
       await waitFor(() => {
         expect(screen.getByText(/Review for Dota 2/i)).toBeInTheDocument()
@@ -2882,6 +2932,7 @@ describe("GameDetailModal", () => {
           },
         })
       )
+      selectTab("About")
       const catalogSection = screen.getByRole("region", { name: "IGDB & HLTB" })
       expect(catalogSection).toBeInTheDocument()
       expect(catalogSection).toHaveTextContent("Main Story")
@@ -2894,11 +2945,16 @@ describe("GameDetailModal", () => {
       expect(grid?.children).toHaveLength(4)
     })
 
-    it("places the Your game action bar above IGDB & HLTB for owned games and hides it when unowned", () => {
+    it("places the Your game action bar above tabs and About content for owned games and hides them when unowned", () => {
       const { unmount } = renderModal(makeUserGame({ playtime_minutes: 7272 }))
       const yourGameSection = screen.getByRole("region", { name: "Your game" })
-      const catalogSection = screen.getByRole("region", { name: "IGDB & HLTB" })
+      const tablist = screen.getByRole("tablist", { name: "Game details" })
       expect(yourGameSection).toHaveTextContent("121h 12m played")
+      expect(
+        yourGameSection.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      selectTab("About")
+      const catalogSection = screen.getByRole("region", { name: "IGDB & HLTB" })
       expect(
         yourGameSection.compareDocumentPosition(catalogSection) & Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy()
@@ -2906,10 +2962,11 @@ describe("GameDetailModal", () => {
 
       renderModal(makeUserGame({ in_library: false, sources: [] }))
       expect(screen.queryByRole("region", { name: "Your game" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
       expect(screen.getByRole("region", { name: "IGDB & HLTB" })).toBeInTheDocument()
     })
 
-    it("caps Available On at 6 platforms with a +N more toggle", async () => {
+    it("caps Available On at 6 platforms with a +N more toggle and aria-expanded", async () => {
       const platforms = [
         "PC (Microsoft Windows)",
         "PlayStation 5",
@@ -2921,6 +2978,7 @@ describe("GameDetailModal", () => {
         "Mac",
       ]
       renderModal(makeUserGame({ game: { ...makeUserGame().game, igdb_platforms: platforms } }))
+      selectTab("About")
 
       expect(screen.getByTitle("Available on PC (Microsoft Windows)")).toBeInTheDocument()
       expect(screen.getByTitle("Available on Nintendo Switch")).toBeInTheDocument()
@@ -2928,27 +2986,172 @@ describe("GameDetailModal", () => {
       expect(screen.queryByTitle("Available on Mac")).not.toBeInTheDocument()
 
       const expandBtn = screen.getByRole("button", { name: "+2 more" })
+      expect(expandBtn).toHaveAttribute("aria-expanded", "false")
       await userEvent.click(expandBtn)
 
       expect(screen.getByTitle("Available on Linux")).toBeInTheDocument()
       expect(screen.getByTitle("Available on Mac")).toBeInTheDocument()
 
-      await userEvent.click(screen.getByRole("button", { name: "Show less" }))
+      const collapseBtn = screen.getByRole("button", { name: "Show less" })
+      expect(collapseBtn).toHaveAttribute("aria-expanded", "true")
+      await userEvent.click(collapseBtn)
       expect(screen.queryByTitle("Available on Linux")).not.toBeInTheDocument()
     })
 
-    it("truncates long synopses with a Show more / Show less toggle", async () => {
+    it("truncates long synopses with a Show more / Show less toggle and aria-expanded", async () => {
       const longDescription = "A ".repeat(200).trim()
       renderModal(makeUserGame({ game: { ...makeUserGame().game, description: longDescription } }))
+      selectTab("About")
 
       const paragraph = screen.getByText(longDescription)
       expect(paragraph).toHaveClass("line-clamp-4")
 
-      await userEvent.click(screen.getByRole("button", { name: "Show more" }))
+      const showMoreBtn = screen.getByRole("button", { name: "Show more" })
+      expect(showMoreBtn).toHaveAttribute("aria-expanded", "false")
+      await userEvent.click(showMoreBtn)
       expect(paragraph).not.toHaveClass("line-clamp-4")
 
-      await userEvent.click(screen.getByRole("button", { name: "Show less" }))
+      const showLessBtn = screen.getByRole("button", { name: "Show less" })
+      expect(showLessBtn).toHaveAttribute("aria-expanded", "true")
+      await userEvent.click(showLessBtn)
       expect(paragraph).toHaveClass("line-clamp-4")
+    })
+  })
+
+  describe("Tabs and Manage row", () => {
+    it("defaults to My Progress tab with progress count and always-visible Manage row", () => {
+      const currentGame = makeUserGame({
+        achievement_unlocked: 357,
+        achievement_count: 501,
+        status_locked: true,
+        game: { ...makeUserGame().game, igdb_id: 12345 },
+      })
+      render(
+        <GameDetailModal
+          userGame={currentGame}
+          open={true}
+          onOpenChange={vi.fn()}
+          libraryGames={[
+            currentGame,
+            makeUserGame({ id: 2, game: { ...makeUserGame().game, id: 2, name: "Other" } }),
+          ]}
+          onMerge={vi.fn()}
+        />
+      )
+
+      const progressTab = screen.getByRole("tab", { name: /My Progress/i })
+      expect(progressTab).toHaveAttribute("aria-selected", "true")
+      expect(progressTab).toHaveTextContent("(357/501)")
+
+      expect(screen.getByText("Manage:")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Merge duplicate" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Reset to auto" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Hide" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Wrong match?" })).toBeInTheDocument()
+      expect(screen.queryByRole("region", { name: "IGDB & HLTB" })).not.toBeInTheDocument()
+    })
+
+    it("switches to About and Review tabs and shows a dot indicator when a review exists", async () => {
+      const { getReviewForGame } = await import("@/lib/api")
+      ;(getReviewForGame as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1,
+        user_id: 1,
+        game_id: 1,
+        review_text: "Loved it.",
+        rating: 9,
+        would_recommend: true,
+        created_at: "2024-01-01T00:00:00Z",
+        updated_at: "2024-01-01T00:00:00Z",
+      })
+
+      renderModal(
+        makeUserGame({
+          game: {
+            ...makeUserGame().game,
+            steam_appid: 570,
+            igdb_id: 12345,
+          },
+        })
+      )
+
+      await waitFor(() => {
+        expect(screen.getByLabelText("Has saved review")).toBeInTheDocument()
+      })
+
+      await userEvent.click(screen.getByRole("tab", { name: "About" }))
+      expect(screen.getByRole("region", { name: "IGDB & HLTB" })).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: /View on Steam/i })).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: /View on IGDB/i })).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole("tab", { name: /Review/i }))
+      expect(await screen.findByText(/Review for Dota 2/i)).toBeInTheDocument()
+    })
+
+    it("navigates across tabs with ArrowRight and ArrowLeft keys", async () => {
+      const user = userEvent.setup()
+      renderModal(makeUserGame())
+
+      const progressTab = screen.getByRole("tab", { name: /My Progress/i })
+      const aboutTab = screen.getByRole("tab", { name: "About" })
+      const reviewTab = screen.getByRole("tab", { name: /Review/i })
+
+      progressTab.focus()
+      await user.keyboard("{ArrowRight}")
+      expect(aboutTab).toHaveAttribute("aria-selected", "true")
+      expect(aboutTab).toHaveFocus()
+
+      await user.keyboard("{ArrowRight}")
+      expect(reviewTab).toHaveAttribute("aria-selected", "true")
+      expect(reviewTab).toHaveFocus()
+
+      await user.keyboard("{ArrowLeft}")
+      expect(aboutTab).toHaveAttribute("aria-selected", "true")
+      expect(aboutTab).toHaveFocus()
+    })
+
+    it("resets active tab back to My Progress when switching games", async () => {
+      const user = userEvent.setup()
+      const gameA = makeUserGame({ id: 1, game: { ...makeUserGame().game, id: 1, name: "Game A" } })
+      const gameB = makeUserGame({ id: 2, game: { ...makeUserGame().game, id: 2, name: "Game B" } })
+
+      const { rerender } = render(
+        <GameDetailModal userGame={gameA} open={true} onOpenChange={vi.fn()} />
+      )
+
+      await user.click(screen.getByRole("tab", { name: "About" }))
+      expect(screen.getByRole("tab", { name: "About" })).toHaveAttribute("aria-selected", "true")
+
+      rerender(<GameDetailModal userGame={gameB} open={true} onOpenChange={vi.fn()} />)
+      expect(screen.getByRole("tab", { name: /My Progress/i })).toHaveAttribute("aria-selected", "true")
+    })
+
+    it("sets accessible group and pressed states on status pills and rating stars", () => {
+      renderModal(makeUserGame({ status: "playing", personal_rating: 7 }))
+
+      expect(screen.getByRole("button", { name: "Playing" })).toHaveAttribute("aria-pressed", "true")
+      expect(screen.getByRole("button", { name: "Backlog" })).toHaveAttribute("aria-pressed", "false")
+
+      expect(screen.getByRole("group", { name: "Rating" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Rate 7 out of 10" })).toHaveAttribute("aria-pressed", "true")
+      expect(screen.getByRole("button", { name: "Rate 8 out of 10" })).toHaveAttribute("aria-pressed", "false")
+    })
+
+    it("hides tabs and Manage row for unowned games and renders catalog metadata directly", () => {
+      renderModal(
+        makeUserGame({
+          in_library: false,
+          sources: [],
+          game: {
+            ...makeUserGame().game,
+            igdb_platforms: ["Nintendo Switch"],
+          },
+        })
+      )
+
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+      expect(screen.queryByText("Manage:")).not.toBeInTheDocument()
+      expect(screen.getByRole("region", { name: "IGDB & HLTB" })).toBeInTheDocument()
+      expect(screen.getByText("Nintendo Switch Exclusive")).toBeInTheDocument()
     })
   })
 })

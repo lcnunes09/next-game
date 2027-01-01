@@ -1,6 +1,6 @@
 # Spec: Game Detail Modal Redesign
 
-> **Status**: `approved`
+> **Status**: `done`
 > **Area**: `frontend`
 > **Last updated**: 2027-01-01
 
@@ -157,7 +157,7 @@ Each phase is one focused PR. Never mix Phase 1 and Phase 2 in the same PR.
 
 ## 5. Open questions
 
-- [ ] **Phase 2 dependency sign-off**: Confirm approval to install `@radix-ui/react-tabs` in `frontend/package.json` before Phase 2 begins.
+- [x] **Phase 2 dependency sign-off**: Confirm approval to install `@radix-ui/react-tabs` in `frontend/package.json` before Phase 2 begins. *(Approved and installed in Phase 2.)*
 - [ ] **Synopsis truncation threshold**: Confirm whether truncating descriptions longer than ~4 lines (CSS `line-clamp-4` with character-length check for showing `Show more`) feels right, or if a fixed character threshold is preferred.
 - [ ] **`Review` tab dot indicator on initial open**: Confirm whether fetching `getReviewForGame(game.id)` once when opening an owned game's modal is acceptable to show the dot indicator immediately before the user clicks the `Review` tab.
 
@@ -168,3 +168,4 @@ Each phase is one focused PR. Never mix Phase 1 and Phase 2 in the same PR.
 | Date | Change | Author |
 |---|---|---|
 | 2027-01-01 | Initial approved spec covering 2-phase redesign of `GameDetailModal` (wider frame, *Your Game* bar, 4-up IGDB & HLTB strip, 2-col metadata grid, 3 Radix tabs, always-visible `Manage:` row) | Spec writer |
+| 2027-01-01 | Phase 2 implemented: installed `@radix-ui/react-tabs` (owner-approved), added `components/ui/tabs.tsx`, added `onHasReviewChange` on `ReviewForm`, added `My Progress` / `About` / `Review` tabs and always-visible `Manage:` row in `GameDetailModal`, folded in Phase 1 a11y/layout polish items, and updated/added unit tests | Builder |

@@ -4,6 +4,7 @@ import { CoverImage } from "@/components/cards/CoverImage"
 import { useState, useEffect, useRef } from "react"
 import { AlertTriangle, Clock, Star, Gamepad2, Building2, Calendar, EyeOff, Eye, RotateCcw, ExternalLink, Map, Monitor, Users, X, Play, Wrench, Check, Loader2, Joystick, Target } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { DetailsPlaceholder } from "@/components/DetailsPlaceholder"
@@ -18,7 +19,7 @@ import { STATUS_CONFIG } from "@/lib/statuses"
 import { ADDABLE_PLATFORM_CONFIG, PS_CONSOLE_CONFIG, platformConfig } from "@/lib/platforms"
 import { isPlatformExclusive } from "@/lib/igdbPlatforms"
 import type { UserGame, UserGameSource, GamePlatformRef, LibraryMergeResponse, GameStatus, TrophyHuntGoal, MergeHistoryEntry, GameAchievementsDetailResponse } from "@/types"
-import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef, getRecentMerges, undoLibraryMerge, extractUndoErrorMessage, getGameAchievements } from "@/lib/api"
+import { ApiError, updateUserGame, updateSourceFormat, addSource, removeSource, setSourceCurrent, correctSourcePlatform, recheckHltb, recheckIgdb, manualHltbMatch, manualIgdbMatch, retryEnrichment, getGamePlatformRefs, unlinkPlatformRef, getRecentMerges, undoLibraryMerge, extractUndoErrorMessage, getGameAchievements, getReviewForGame } from "@/lib/api"
 import { toast } from "sonner"
 
 // Mirrors IGDB_METADATA_STALENESS_DAYS in tasks/sync_tasks.py.
@@ -109,6 +110,8 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
   const [fieldsSaveState, setFieldsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle")
   const [achievementDetail, setAchievementDetail] = useState<GameAchievementsDetailResponse | null>(null)
   const [loadingAchievements, setLoadingAchievements] = useState(false)
+  const [activeTab, setActiveTab] = useState<"progress" | "about" | "review">("progress")
+  const [hasReview, setHasReview] = useState(false)
 
   // Status/rating/favorite auto-save (see the debounced effect below) needs
   // to know what's already persisted, so it can skip a no-op save and so
@@ -181,6 +184,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
       setShowRarityInfo(false)
       setShowAllPlatforms(false)
       setShowFullDescription(false)
+      setActiveTab("progress")
       setGame(userGame.game)
       // The values above are what's already persisted — without this, the
       // auto-save effect would see them as "changed" relative to whatever
@@ -197,6 +201,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     } else if (gameOnly && open) {
       setShowAllPlatforms(false)
       setShowFullDescription(false)
+      setActiveTab("progress")
       setGame(gameOnly)
       setPlatformRefs([])
     }
@@ -234,6 +239,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     setRecentMerges([])
     setPendingUnlinkRef(null)
     setAchievementDetail(null)
+    setHasReview(false)
     if (!open || !inLibrary || !game?.id) {
       setLoadingAchievements(false)
       return
@@ -241,6 +247,18 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     const targetGameId = game.id
     let cancelled = false
     refreshMergeAndRefData(targetGameId, { isCancelled: () => cancelled, clearOnError: true })
+    // Probe review existence once on open so the Review tab dot shows before the tab mounts.
+    getReviewForGame(targetGameId)
+      .then(() => {
+        if (!cancelled && activeGameIdRef.current === targetGameId) {
+          setHasReview(true)
+        }
+      })
+      .catch(() => {
+        if (!cancelled && activeGameIdRef.current === targetGameId) {
+          setHasReview(false)
+        }
+      })
     setLoadingAchievements(true)
     getGameAchievements(targetGameId)
       .then((res) => {
@@ -833,6 +851,265 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
     (game.themes?.length ?? 0) > 0 ||
     (game.game_modes?.length ?? 0) > 0 ||
     (game.player_perspectives?.length ?? 0) > 0
+  const canMerge = Boolean(inLibrary && libraryGames && libraryGames.length > 1 && onMerge)
+  const progressCounts = (() => {
+    if (achievementDetail && achievementDetail.platforms.length > 0) {
+      const unlocked = achievementDetail.platforms.reduce((sum, p) => sum + p.achievements_unlocked, 0)
+      const total = achievementDetail.platforms.reduce((sum, p) => sum + p.achievements_total, 0)
+      return total > 0 ? { unlocked, total } : null
+    }
+    if (userGame && userGame.achievement_count > 0) {
+      return { unlocked: userGame.achievement_unlocked ?? 0, total: userGame.achievement_count }
+    }
+    return null
+  })()
+
+  const catalogContent = (
+    <>
+      {/* IGDB & HLTB catalog strip — balanced 4-up grid */}
+      <section aria-label="IGDB & HLTB" className="mb-4">
+        <h3 className="text-xs font-medium uppercase tracking-wide text-text-muted mb-2">
+          IGDB &amp; HLTB
+        </h3>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+          {/* An MMO or co-op-only game has no "Main Story" at all on HLTB;
+              its real time sits under hltb_coop instead. Swaps the label
+              rather than adding a 5th box. */}
+          <StatBox
+            icon={Gamepad2}
+            label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
+            value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
+            color="green"
+            loading={detailsPending}
+          />
+          <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" loading={detailsPending} />
+          <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} loading={detailsPending} />
+          <StatBox
+            icon={Star}
+            label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
+            value={igdbRating ? formatRating(igdbRating.value) : "—"}
+            color="warning"
+            loading={detailsPending}
+          />
+        </div>
+        {detailsNotice && (
+          <div className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted" role="status">
+            <p>
+              {detailsNotice === "gave_up"
+                ? "We couldn't load details for this game after several tries."
+                : "Details for this game are taking longer than usual. The app keeps trying in the background."}
+            </p>
+            <button
+              type="button"
+              onClick={handleRetryDetails}
+              disabled={retryingDetails}
+              className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className={cn("h-3 w-3", retryingDetails && "animate-spin")} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        )}
+        {hltbNoTimes && (
+          <div className="-mt-2 mb-4">
+            <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">
+              {game.hltb_listed_no_data
+                ? "Listed on HowLongToBeat, but no completion times submitted yet."
+                : "Not found on HowLongToBeat."}
+              <button
+                type="button"
+                onClick={handleRecheckHltb}
+                disabled={recheckingHltb}
+                className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
+                {recheckingHltb ? "Rechecking…" : "Recheck"}
+              </button>
+              {!game.hltb_listed_no_data && !showHltbLinkInput && (
+                <button
+                  type="button"
+                  onClick={() => setShowHltbLinkInput(true)}
+                  className="text-text-muted underline decoration-dotted hover:text-text-secondary"
+                >
+                  Paste a link instead
+                </button>
+              )}
+            </p>
+            {showHltbLinkInput && (
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={hltbLinkInput}
+                  onChange={(e) => setHltbLinkInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
+                  placeholder="https://howlongtobeat.com/game/..."
+                  aria-label="HowLongToBeat game URL"
+                  className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleManualHltbMatch}
+                  disabled={submittingHltbLink || !hltbLinkInput.trim()}
+                  className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {submittingHltbLink ? "Matching…" : "Match"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowHltbLinkInput(false); setHltbLinkInput("") }}
+                  className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {igdbNoRating && (
+          <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
+            No IGDB rating available.
+            <button
+              type="button"
+              onClick={handleRecheckIgdb}
+              disabled={recheckingIgdb}
+              className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
+              {recheckingIgdb ? "Rechecking…" : "Recheck match"}
+            </button>
+          </p>
+        )}
+      </section>
+
+      {/* Synopsis */}
+      {game.description && (
+        <div className="mb-4">
+          <p
+            className={cn(
+              "text-sm text-text-secondary leading-relaxed",
+              isLongDescription && !showFullDescription && "line-clamp-4"
+            )}
+          >
+            {game.description}
+          </p>
+          {isLongDescription && (
+            <button
+              type="button"
+              aria-expanded={showFullDescription}
+              onClick={() => setShowFullDescription((prev) => !prev)}
+              className="mt-1 rounded text-xs text-catalog-400 hover:text-catalog-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400"
+            >
+              {showFullDescription ? "Show less" : "Show more"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Compact 2-column Metadata Grid */}
+      {hasMetadataGrid && (
+        <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-bg-border/70 bg-bg-elevated/30 p-3.5">
+          {game.developer && (
+            <MetadataField icon={Building2} label="Developer">
+              <span className="text-sm text-text-primary">{game.developer}</span>
+            </MetadataField>
+          )}
+          {game.release_year && (
+            <MetadataField icon={Calendar} label="Year">
+              <span className="text-sm text-text-primary">{game.release_year}</span>
+            </MetadataField>
+          )}
+          {availableOn.length > 0 && (
+            <MetadataField icon={Joystick} label="Available On" className="sm:col-span-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isPlatformExclusiveGame ? (
+                  <Badge variant="secondary" className="text-xs font-medium" title={`Only released on ${availableOn[0]}`}>
+                    {availableOn[0]} Exclusive
+                  </Badge>
+                ) : (
+                  <>
+                    {visiblePlatforms.map((platform) => (
+                      <Badge key={platform} variant="outline" className="text-xs" title={`Available on ${platform}`}>
+                        {platform}
+                      </Badge>
+                    ))}
+                    {hiddenPlatformCount > 0 && (
+                      <button
+                        type="button"
+                        aria-expanded={showAllPlatforms}
+                        onClick={() => setShowAllPlatforms((prev) => !prev)}
+                        className="rounded-full border border-dashed border-bg-border px-2.5 py-0.5 text-xs text-text-muted hover:border-catalog-400/50 hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400"
+                      >
+                        {showAllPlatforms ? "Show less" : `+${hiddenPlatformCount} more`}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </MetadataField>
+          )}
+          {game.themes && game.themes.length > 0 && (
+            <MetadataField icon={Map} label="Themes">
+              <div className="flex flex-wrap gap-1.5">
+                {game.themes.map((theme) => (
+                  <Badge key={theme} variant="outline" className="text-xs">
+                    {theme}
+                  </Badge>
+                ))}
+              </div>
+            </MetadataField>
+          )}
+          {game.game_modes && game.game_modes.length > 0 && (
+            <MetadataField icon={Monitor} label="Game Modes">
+              <div className="flex flex-wrap gap-1.5">
+                {game.game_modes.map((mode) => (
+                  <Badge key={mode} variant="outline" className="text-xs">
+                    {mode}
+                  </Badge>
+                ))}
+              </div>
+            </MetadataField>
+          )}
+          {game.player_perspectives && game.player_perspectives.length > 0 && (
+            <MetadataField icon={Users} label="Perspectives">
+              <div className="flex flex-wrap gap-1.5">
+                {game.player_perspectives.map((perspective) => (
+                  <Badge key={perspective} variant="outline" className="text-xs">
+                    {perspective}
+                  </Badge>
+                ))}
+              </div>
+            </MetadataField>
+          )}
+        </div>
+      )}
+
+      {/* External Links */}
+      <div className="flex flex-wrap gap-2">
+        {game.steam_appid && (
+          <a
+            href={`https://store.steampowered.com/app/${game.steam_appid}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-elevated hover:bg-bg-elevated/80 transition-colors border border-bg-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            View on Steam
+          </a>
+        )}
+        {game.igdb_id && game.name && (
+          <a
+            href={`https://www.igdb.com/games/${game.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-elevated hover:bg-bg-elevated/80 transition-colors border border-bg-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            View on IGDB
+          </a>
+        )}
+      </div>
+    </>
+  )
 
   return (
     <>
@@ -869,7 +1146,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 </span>
               ))}
               {headerMetaLine && (
-                <span className="text-xs text-text-muted ml-1">
+                <span className="text-xs text-text-muted">
                   {headerMetaLine}
                 </span>
               )}
@@ -1000,18 +1277,9 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   <button
                     type="button"
                     onClick={() => setShowAddSource(true)}
-                    className="rounded-full border border-dashed border-bg-border px-2.5 py-1 text-xs text-text-muted hover:border-purple-500/40 hover:text-text-secondary"
+                    className="rounded-full border border-dashed border-bg-border px-2.5 py-1 text-xs text-text-muted hover:border-purple-500/40 hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
                   >
                     + Add another copy
-                  </button>
-                )}
-                {inLibrary && libraryGames && libraryGames.length > 1 && onMerge && (
-                  <button
-                    type="button"
-                    onClick={() => setShowMergeDialog(true)}
-                    className="rounded-full border border-dashed border-bg-border px-2.5 py-1 text-xs text-text-muted hover:border-purple-500/40 hover:text-text-secondary"
-                  >
-                    Merge duplicate
                   </button>
                 )}
                 {localSources.length > 1 && (
@@ -1080,74 +1348,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   </button>
                 </div>
               )}
-              {inLibrary && (reversibleMerges.length > 0 || duplicatePlatformGroups.length > 0) && (
-                <div className="mt-2 space-y-2.5 rounded-lg border border-bg-border/80 bg-bg-elevated/50 px-3 py-2">
-                  {reversibleMerges.length > 0 && (
-                    <div className="space-y-1.5">
-                      {reversibleMerges.map((merge) => (
-                        <div
-                          key={merge.id}
-                          className="flex flex-wrap items-center justify-between gap-2 text-xs"
-                        >
-                          <span className="text-text-secondary">
-                            Merged with{" "}
-                            <span className="font-medium text-text-primary">{merge.loser_name}</span>{" "}
-                            <span className="text-text-muted">({formatLocalDate(merge.created_at)})</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleUndoMerge(merge)}
-                            disabled={undoingMergeId === merge.id}
-                            aria-label={`Undo merge with ${merge.loser_name}`}
-                            className="inline-flex items-center gap-1 rounded border border-purple-500/40 bg-purple-500/10 px-2 py-0.5 text-2xs font-medium text-purple-300 hover:bg-purple-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {undoingMergeId === merge.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                            ) : (
-                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                            )}
-                            Undo merge
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {duplicatePlatformGroups.length > 0 && (
-                    <div>
-                      <p className="text-2xs font-medium uppercase tracking-wide text-text-muted mb-1.5">
-                        Split / Unlink duplicate platform IDs
-                      </p>
-                      <div className="space-y-1.5">
-                        {duplicatePlatformGroups.map(([platform, refs]) => {
-                          const label = platformConfig(platform)?.label ?? platform
-                          return (
-                            <div key={platform} className="flex flex-wrap items-center gap-1.5 text-xs">
-                              <span className="text-text-secondary">{label}:</span>
-                              {refs.map((ref) => (
-                                <span
-                                  key={ref.id}
-                                  className="inline-flex items-center gap-1 rounded border border-bg-border bg-bg-card px-2 py-0.5 text-text-secondary"
-                                >
-                                  <code className="font-mono text-2xs text-text-primary">{ref.platform_game_id}</code>
-                                  <button
-                                    type="button"
-                                    onClick={() => setPendingUnlinkRef(ref)}
-                                    disabled={unlinkingRefId === ref.id}
-                                    aria-label={`Unlink ${ref.platform_game_id}`}
-                                    className="ml-0.5 rounded text-2xs text-warning-400 hover:text-warning-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                                  >
-                                    Unlink
-                                  </button>
-                                </span>
-                              ))}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -1157,7 +1357,7 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
               aria-label="Your game"
               className="mb-4 rounded-xl border border-bg-border bg-bg-elevated/40 p-3.5 space-y-3"
             >
-              {/* Row 1: Playtime, Status pills, Reset to auto, save state */}
+              {/* Row 1: Playtime, Status pills, save state */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -1173,9 +1373,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                           <button
                             key={value}
                             type="button"
+                            aria-pressed={isSelected}
                             onClick={() => handleStatusClick(value)}
                             className={cn(
-                              "rounded-lg px-2.5 py-1 text-xs font-medium transition-all duration-300 relative focus:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400",
+                              "rounded-lg px-2.5 py-1 text-xs font-medium transition-all duration-300 motion-reduce:transition-none relative focus:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400",
                               isSelected
                                 ? cn(modalClass, "border border-current/60 ring-2 ring-offset-2 ring-offset-bg-card ring-current/70 shadow-lg")
                                 : "text-text-muted border border-transparent bg-bg-elevated/40 hover:bg-bg-elevated hover:text-text-primary"
@@ -1187,33 +1388,20 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                       })}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {statusLocked && (
-                      <button
-                        type="button"
-                        onClick={handleResetStatus}
-                        className="flex items-center gap-1 text-xs text-text-muted hover:text-text-secondary transition-colors"
-                        title="Reset to auto-detected"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        Reset to auto
-                      </button>
+                  <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
+                    {fieldsSaveState === "saving" && (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Saving…
+                      </>
                     )}
-                    <div className="flex items-center gap-1.5 text-xs text-text-muted" aria-live="polite">
-                      {fieldsSaveState === "saving" && (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          Saving…
-                        </>
-                      )}
-                      {fieldsSaveState === "saved" && (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-green-400" />
-                          Saved
-                        </>
-                      )}
-                      {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
-                    </div>
+                    {fieldsSaveState === "saved" && (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-green-400" />
+                        Saved
+                      </>
+                    )}
+                    {fieldsSaveState === "error" && <span className="text-danger-400">Failed to save</span>}
                   </div>
                 </div>
                 {userGame.auto_pause_skipped_no_date && !statusLocked && localStatus === "playing" && (
@@ -1227,9 +1415,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 )}
               </div>
 
-              {/* Row 2: 10-star Rating, Favorite, Trophy Hunt, Hide/Unhide */}
+              {/* Row 2: 10-star Rating, Favorite, Trophy Hunt */}
               <div className="flex flex-wrap items-center gap-2 border-t border-bg-border/60 pt-2.5">
                 <div
+                  role="group"
+                  aria-label="Rating"
                   className="flex items-center gap-0.5"
                   onMouseLeave={() => setHoverRating(0)}
                 >
@@ -1238,10 +1428,11 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                       key={i}
                       type="button"
                       aria-label={`Rate ${i + 1} out of 10`}
+                      aria-pressed={i + 1 === localRating}
                       onClick={() => setLocalRating(i + 1 === localRating ? 0 : i + 1)}
                       onMouseEnter={() => setHoverRating(i + 1)}
                       className={cn(
-                        "h-5 w-5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 rounded",
+                        "h-5 w-5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400 rounded",
                         i < (hoverRating || localRating) ? "text-warning-400" : "text-text-muted hover:text-warning-600"
                       )}
                     >
@@ -1256,9 +1447,10 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    aria-pressed={localFavorite}
                     onClick={() => setLocalFavorite(!localFavorite)}
                     className={cn(
-                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border",
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-card",
                       localFavorite
                         ? "text-warning-400 border-warning-500/30 bg-warning-500/10 hover:bg-warning-500/20"
                         : "text-text-muted border-bg-border hover:text-warning-400 hover:border-warning-500/30 hover:bg-warning-500/10"
@@ -1289,17 +1481,6 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
                   >
                     <Target className="h-3.5 w-3.5" aria-hidden="true" />
                     Trophy Hunt
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleHidden}
-                    disabled={saving}
-                    className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:text-text-secondary hover:bg-bg-elevated transition-colors border border-bg-border"
-                    title={userGame.hidden ? "Show in library" : "Hide from library"}
-                  >
-                    {userGame.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                    {userGame.hidden ? "Unhide" : "Hide"}
                   </button>
                 </div>
               </div>
@@ -1344,317 +1525,213 @@ export function GameDetailModal({ userGame, game: gameOnly, open, onOpenChange, 
             </section>
           )}
 
-          {/* Achievements - Library only */}
-          {inLibrary && userGame && (
-            <GameAchievementDrawer
-              key={achievementDetail?.game_id ?? game.id}
-              detail={achievementDetail}
-              loading={loadingAchievements && userGame.achievement_count > 0}
-              onLibraryChanged={onLibraryChanged}
-              onMythicChange={(updated) => {
-                setAchievementDetail((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        platforms: prev.platforms.map((p) =>
-                          p.platform === "xbox"
-                            ? {
-                                ...p,
-                                mythic_unlocked: updated.mythic_unlocked,
-                                mythic_manual: updated.mythic_manual,
-                                mythic_unlocked_at: updated.mythic_unlocked_at,
-                              }
-                            : p,
-                        ),
-                      }
-                    : prev,
-                )
-              }}
-            />
-          )}
-
-          {/* IGDB & HLTB catalog strip — balanced 4-up grid */}
-          <section aria-label="IGDB & HLTB" className="mb-4">
-            <h3 className="text-xs font-medium uppercase tracking-wide text-text-muted mb-2">
-              IGDB &amp; HLTB
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-              {/* An MMO or co-op-only game has no "Main Story" at all on HLTB;
-                  its real time sits under hltb_coop instead. Swaps the label
-                  rather than adding a 5th box. */}
-              <StatBox
-                icon={Gamepad2}
-                label={game.hltb_main || !game.hltb_coop ? "Main Story" : "Co-Op"}
-                value={game.hltb_main ? formatHltb(game.hltb_main) : (game.hltb_coop ? formatHltb(game.hltb_coop) : "—")}
-                color="green"
-                loading={detailsPending}
-              />
-              <StatBox icon={Gamepad2} label="Main + Extra" value={game.hltb_extra ? formatHltb(game.hltb_extra) : "—"} color="green" loading={detailsPending} />
-              <StatBox icon={Gamepad2} label="Completionist" value={game.hltb_completionist ? formatHltb(game.hltb_completionist) : "—"} loading={detailsPending} />
-              <StatBox
-                icon={Star}
-                label={igdbRating?.isCritic ? "IGDB Crit." : "IGDB"}
-                value={igdbRating ? formatRating(igdbRating.value) : "—"}
-                color="warning"
-                loading={detailsPending}
-              />
-            </div>
-            {detailsNotice && (
-              <div className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted" role="status">
-                <p>
-                  {detailsNotice === "gave_up"
-                    ? "We couldn't load details for this game after several tries."
-                    : "Details for this game are taking longer than usual. The app keeps trying in the background."}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleRetryDetails}
-                  disabled={retryingDetails}
-                  className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <RotateCcw className={cn("h-3 w-3", retryingDetails && "animate-spin")} aria-hidden="true" />
-                  Try again
-                </button>
-              </div>
-            )}
-            {hltbNoTimes && (
-              <div className="-mt-2 mb-4">
-                <p className="text-xs text-text-muted flex items-center gap-1.5 flex-wrap">
-                  {game.hltb_listed_no_data
-                    ? "Listed on HowLongToBeat, but no completion times submitted yet."
-                    : "Not found on HowLongToBeat."}
-                  <button
-                    type="button"
-                    onClick={handleRecheckHltb}
-                    disabled={recheckingHltb}
-                    className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <RotateCcw className={cn("h-3 w-3", recheckingHltb && "animate-spin")} />
-                    {recheckingHltb ? "Rechecking…" : "Recheck"}
-                  </button>
-                  {!game.hltb_listed_no_data && !showHltbLinkInput && (
-                    <button
-                      type="button"
-                      onClick={() => setShowHltbLinkInput(true)}
-                      className="text-text-muted underline decoration-dotted hover:text-text-secondary"
-                    >
-                      Paste a link instead
-                    </button>
+          {inLibrary && userGame ? (
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => setActiveTab(value as "progress" | "about" | "review")}
+            >
+              <TabsList aria-label="Game details">
+                <TabsTrigger value="progress">
+                  <span>My Progress</span>
+                  {progressCounts && (
+                    <span className="text-xs font-normal text-text-muted">
+                      ({progressCounts.unlocked}/{progressCounts.total})
+                    </span>
                   )}
-                </p>
-                {showHltbLinkInput && (
-                  <div className="mt-1.5 flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={hltbLinkInput}
-                      onChange={(e) => setHltbLinkInput(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleManualHltbMatch()}
-                      placeholder="https://howlongtobeat.com/game/..."
-                      className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
+                </TabsTrigger>
+                <TabsTrigger value="about">About</TabsTrigger>
+                <TabsTrigger value="review">
+                  <span>Review</span>
+                  {hasReview && (
+                    <span
+                      aria-label="Has saved review"
+                      className="h-1.5 w-1.5 rounded-full bg-purple-400"
                     />
-                    <button
-                      type="button"
-                      onClick={handleManualHltbMatch}
-                      disabled={submittingHltbLink || !hltbLinkInput.trim()}
-                      className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {submittingHltbLink ? "Matching…" : "Match"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setShowHltbLinkInput(false); setHltbLinkInput("") }}
-                      className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            {igdbNoRating && (
-              <p className="-mt-2 mb-4 text-xs text-text-muted flex items-center gap-1.5">
-                No IGDB rating available.
-                <button
-                  type="button"
-                  onClick={handleRecheckIgdb}
-                  disabled={recheckingIgdb}
-                  className="inline-flex items-center gap-1 text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <RotateCcw className={cn("h-3 w-3", recheckingIgdb && "animate-spin")} />
-                  {recheckingIgdb ? "Rechecking…" : "Recheck match"}
-                </button>
-              </p>
-            )}
-          </section>
+                  )}
+                </TabsTrigger>
+              </TabsList>
 
-          {/* Synopsis */}
-          {game.description && (
-            <div className="mb-4">
-              <p
-                className={cn(
-                  "text-sm text-text-secondary leading-relaxed",
-                  isLongDescription && !showFullDescription && "line-clamp-4"
-                )}
-              >
-                {game.description}
-              </p>
-              {isLongDescription && (
-                <button
-                  type="button"
-                  onClick={() => setShowFullDescription((prev) => !prev)}
-                  className="mt-1 rounded text-xs text-catalog-400 hover:text-catalog-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400"
-                >
-                  {showFullDescription ? "Show less" : "Show more"}
-                </button>
-              )}
-            </div>
-          )}
+              <TabsContent value="progress" className="space-y-4">
+                <GameAchievementDrawer
+                  key={achievementDetail?.game_id ?? game.id}
+                  detail={achievementDetail}
+                  loading={loadingAchievements && userGame.achievement_count > 0}
+                  onLibraryChanged={onLibraryChanged}
+                  onMythicChange={(updated) => {
+                    setAchievementDetail((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            platforms: prev.platforms.map((p) =>
+                              p.platform === "xbox"
+                                ? {
+                                    ...p,
+                                    mythic_unlocked: updated.mythic_unlocked,
+                                    mythic_manual: updated.mythic_manual,
+                                    mythic_unlocked_at: updated.mythic_unlocked_at,
+                                  }
+                                : p,
+                            ),
+                          }
+                        : prev,
+                    )
+                  }}
+                />
 
-          {/* Compact 2-column Metadata Grid */}
-          {hasMetadataGrid && (
-            <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-bg-border/70 bg-bg-elevated/30 p-3.5">
-              {game.developer && (
-                <MetadataField icon={Building2} label="Developer">
-                  <span className="text-sm text-text-primary">{game.developer}</span>
-                </MetadataField>
-              )}
-              {game.release_year && (
-                <MetadataField icon={Calendar} label="Year">
-                  <span className="text-sm text-text-primary">{game.release_year}</span>
-                </MetadataField>
-              )}
-              {availableOn.length > 0 && (
-                <MetadataField icon={Joystick} label="Available On" className="sm:col-span-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {isPlatformExclusiveGame ? (
-                      <Badge variant="secondary" className="text-xs font-medium" title={`Only released on ${availableOn[0]}`}>
-                        {availableOn[0]} Exclusive
-                      </Badge>
-                    ) : (
-                      <>
-                        {visiblePlatforms.map((platform) => (
-                          <Badge key={platform} variant="outline" className="text-xs" title={`Available on ${platform}`}>
-                            {platform}
-                          </Badge>
-                        ))}
-                        {hiddenPlatformCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowAllPlatforms((prev) => !prev)}
-                            className="rounded-full border border-dashed border-bg-border px-2.5 py-0.5 text-xs text-text-muted hover:border-catalog-400/50 hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400"
+                {(reversibleMerges.length > 0 || duplicatePlatformGroups.length > 0) && (
+                  <div className="space-y-2.5 rounded-lg border border-bg-border/80 bg-bg-elevated/50 px-3 py-2">
+                    {reversibleMerges.length > 0 && (
+                      <div className="space-y-1.5">
+                        {reversibleMerges.map((merge) => (
+                          <div
+                            key={merge.id}
+                            className="flex flex-wrap items-center justify-between gap-2 text-xs"
                           >
-                            {showAllPlatforms ? "Show less" : `+${hiddenPlatformCount} more`}
-                          </button>
-                        )}
-                      </>
+                            <span className="text-text-secondary">
+                              Merged with{" "}
+                              <span className="font-medium text-text-primary">{merge.loser_name}</span>{" "}
+                              <span className="text-text-muted">({formatLocalDate(merge.created_at)})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleUndoMerge(merge)}
+                              disabled={undoingMergeId === merge.id}
+                              aria-label={`Undo merge with ${merge.loser_name}`}
+                              className="inline-flex items-center gap-1 rounded border border-purple-500/40 bg-purple-500/10 px-2 py-0.5 text-2xs font-medium text-purple-300 hover:bg-purple-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {undoingMergeId === merge.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              Undo merge
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {duplicatePlatformGroups.length > 0 && (
+                      <div>
+                        <p className="text-2xs font-medium uppercase tracking-wide text-text-muted mb-1.5">
+                          Split / Unlink duplicate platform IDs
+                        </p>
+                        <div className="space-y-1.5">
+                          {duplicatePlatformGroups.map(([platform, refs]) => {
+                            const label = platformConfig(platform)?.label ?? platform
+                            return (
+                              <div key={platform} className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="text-text-secondary">{label}:</span>
+                                {refs.map((ref) => (
+                                  <span
+                                    key={ref.id}
+                                    className="inline-flex items-center gap-1 rounded border border-bg-border bg-bg-card px-2 py-0.5 text-text-secondary"
+                                  >
+                                    <code className="font-mono text-2xs text-text-primary">{ref.platform_game_id}</code>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingUnlinkRef(ref)}
+                                      disabled={unlinkingRefId === ref.id}
+                                      aria-label={`Unlink ${ref.platform_game_id}`}
+                                      className="ml-0.5 rounded text-2xs text-warning-400 hover:text-warning-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warning-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                      Unlink
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
                     )}
                   </div>
-                </MetadataField>
-              )}
-              {game.themes && game.themes.length > 0 && (
-                <MetadataField icon={Map} label="Themes">
-                  <div className="flex flex-wrap gap-1.5">
-                    {game.themes.map((theme) => (
-                      <Badge key={theme} variant="outline" className="text-xs">
-                        {theme}
-                      </Badge>
-                    ))}
-                  </div>
-                </MetadataField>
-              )}
-              {game.game_modes && game.game_modes.length > 0 && (
-                <MetadataField icon={Monitor} label="Game Modes">
-                  <div className="flex flex-wrap gap-1.5">
-                    {game.game_modes.map((mode) => (
-                      <Badge key={mode} variant="outline" className="text-xs">
-                        {mode}
-                      </Badge>
-                    ))}
-                  </div>
-                </MetadataField>
-              )}
-              {game.player_perspectives && game.player_perspectives.length > 0 && (
-                <MetadataField icon={Users} label="Perspectives">
-                  <div className="flex flex-wrap gap-1.5">
-                    {game.player_perspectives.map((perspective) => (
-                      <Badge key={perspective} variant="outline" className="text-xs">
-                        {perspective}
-                      </Badge>
-                    ))}
-                  </div>
-                </MetadataField>
-              )}
-            </div>
-          )}
+                )}
 
-          {/* External Links */}
-          <div className="mb-4 flex flex-wrap gap-2">
-            {game.steam_appid && (
-              <a
-                href={`https://store.steampowered.com/app/${game.steam_appid}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-elevated hover:bg-bg-elevated/80 transition-colors border border-bg-border"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                View on Steam
-              </a>
-            )}
-            {game.igdb_id && game.name && (
-              <a
-                href={`https://www.igdb.com/games/${game.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary bg-bg-elevated hover:bg-bg-elevated/80 transition-colors border border-bg-border"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                View on IGDB
-              </a>
-            )}
-            {inLibrary && game.igdb_id && !showIgdbLinkInput && (
-              <button
-                type="button"
-                onClick={() => setShowIgdbLinkInput(true)}
-                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-text-muted hover:text-text-secondary transition-colors underline decoration-dotted"
-              >
-                Wrong match?
-              </button>
-            )}
-          </div>
-          {inLibrary && showIgdbLinkInput && (
-            <div className="-mt-2 mb-4 flex items-center gap-1.5">
-              <input
-                type="text"
-                value={igdbLinkInput}
-                onChange={(e) => setIgdbLinkInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleManualIgdbMatch()}
-                placeholder="https://www.igdb.com/games/..."
-                aria-label="IGDB game URL"
-                className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
-              />
-              <button
-                type="button"
-                onClick={handleManualIgdbMatch}
-                disabled={submittingIgdbLink || !igdbLinkInput.trim()}
-                className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {submittingIgdbLink ? "Matching…" : "Match"}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShowIgdbLinkInput(false); setIgdbLinkInput("") }}
-                className="shrink-0 text-xs text-text-muted hover:text-text-secondary"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
+                {/* Always-visible quiet maintenance row — no hidden overflow menu */}
+                <div className="border-t border-bg-border/70 pt-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-text-muted">
+                    <span className="font-medium text-text-secondary">Manage:</span>
+                    {canMerge && (
+                      <button
+                        type="button"
+                        onClick={() => setShowMergeDialog(true)}
+                        className="rounded px-1.5 py-0.5 hover:text-text-primary hover:bg-bg-elevated transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                      >
+                        Merge duplicate
+                      </button>
+                    )}
+                    {statusLocked && (
+                      <button
+                        type="button"
+                        onClick={handleResetStatus}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-text-primary hover:bg-bg-elevated transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                        title="Reset to auto-detected"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        Reset to auto
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={toggleHidden}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-text-primary hover:bg-bg-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                      title={userGame.hidden ? "Show in library" : "Hide from library"}
+                    >
+                      {userGame.hidden ? <Eye className="h-3 w-3" aria-hidden="true" /> : <EyeOff className="h-3 w-3" aria-hidden="true" />}
+                      {userGame.hidden ? "Unhide" : "Hide"}
+                    </button>
+                    {game.igdb_id && !showIgdbLinkInput && (
+                      <button
+                        type="button"
+                        onClick={() => setShowIgdbLinkInput(true)}
+                        className="rounded px-1.5 py-0.5 underline decoration-dotted hover:text-text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                      >
+                        Wrong match?
+                      </button>
+                    )}
+                  </div>
+                  {showIgdbLinkInput && (
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={igdbLinkInput}
+                        onChange={(e) => setIgdbLinkInput(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && handleManualIgdbMatch()}
+                        placeholder="https://www.igdb.com/games/..."
+                        aria-label="IGDB game URL"
+                        className="flex-1 min-w-0 rounded border border-bg-border bg-bg-elevated px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-catalog-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleManualIgdbMatch}
+                        disabled={submittingIgdbLink || !igdbLinkInput.trim()}
+                        className="shrink-0 text-xs text-catalog-400 hover:text-catalog-300 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-catalog-400 rounded"
+                      >
+                        {submittingIgdbLink ? "Matching…" : "Match"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setShowIgdbLinkInput(false); setIgdbLinkInput("") }}
+                        className="shrink-0 text-xs text-text-muted hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 rounded"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </TabsContent>
 
-          {/* Review — owned games only */}
-          {inLibrary && game && (
-            <div className="border-t border-bg-border pt-4">
-              <ReviewForm gameId={game.id} gameName={game.name} />
-            </div>
+              <TabsContent value="about">
+                {catalogContent}
+              </TabsContent>
+
+              <TabsContent value="review">
+                <ReviewForm gameId={game.id} gameName={game.name} onHasReviewChange={setHasReview} />
+              </TabsContent>
+            </Tabs>
+          ) : (
+            catalogContent
           )}
         </div>
       </DialogContent>
